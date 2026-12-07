@@ -6,7 +6,7 @@ namespace Wyrmbond.Mod
     /// <summary>Server config, ModConfig/wyrmbond.json. Entity codes are globs; check them with /wyrmbond scan.</summary>
     public class WyrmbondConfig
     {
-        public string ConfigVersion = "0.2.0";
+        public string ConfigVersion = "0.3.0";
 
         // ---- Which Fantasy Creatures entities we work with ----
         /// <summary>Hostile dragons that can be beaten, tamed and ridden, and that hold lairs.</summary>
@@ -90,6 +90,33 @@ namespace Wyrmbond.Mod
         public int ClanMembersPerTick = 24;
         public float WorkSpeed = 0.03f;
         public float RaidSpeed = 0.04f;
+
+        // ---- Dragon minds, mates, eggs and young ----
+        /// <summary>Dragons remember people, warn, hold grudges, talk, hoard, take mates. Off = plain Fantasy Creatures dragons (plus taming).</summary>
+        public bool EnableDragonMinds = true;
+        /// <summary>Mates, eggs and hatchlings. Needs EnableDragonMinds.</summary>
+        public bool EnableDragonBreeding = true;
+        public DragonSettings Dragons = new();
+        /// <summary>Which entities get a mind. Default: every Fantasy Creatures dragon, walking and flying.</summary>
+        public List<string> DragonMindCodes = new() { "fantasycreatures:dragon*" };
+        /// <summary>Seconds a stranger has, after a hostile dragon warns them, to back off or pay before it attacks.</summary>
+        public double DragonWarningSeconds = 20;
+        /// <summary>After the warning, a hostile dragon attacks strangers within this range of itself or its nest.</summary>
+        public double DragonTerritoryRange = 32;
+        /// <summary>Loose items a dragon carries off to its hoard (tribute items count too).</summary>
+        public List<string> HoardItems = new()
+        {
+            "game:gem-*", "game:ingot-gold", "game:ingot-silver", "game:nugget-nativegold", "game:nugget-nativesilver",
+            "game:metalbit-gold", "game:metalbit-silver", "game:gear-temporal", "game:metalplate-gold", "game:metalplate-silver",
+        };
+        /// <summary>Blocks that keep an egg warm when within Dragons.HeatRange of it.</summary>
+        public List<string> HeatBlocks = new() { "game:fire*", "game:lava*", "game:firepit-lit*", "game:forge*", "game:bloomery*", "game:charcoalpit*" };
+        /// <summary>Dragon kind (from its code) -> egg colour: red, black, blue, green, gold.</summary>
+        public Dictionary<string, string> EggColors = new()
+        {
+            { "red", "red" }, { "ruby", "red" }, { "scorched", "black" }, { "black", "black" },
+            { "blue", "blue" }, { "sapphire", "blue" }, { "green", "green" }, { "gold", "gold" },
+        };
 
         // ---- Bargaining ----
         public bool EnableBargaining = true;

@@ -30,6 +30,7 @@ namespace Wyrmbond.Mod
         public LairSystem Lairs;
         public WarbandDirector Warbands;
         public OrkClanSystem Clans;
+        public DragonSystem Dragons;
         public LoadGovernor Governor;
         readonly List<string> injectionReport = new();
 
@@ -43,6 +44,9 @@ namespace Wyrmbond.Mod
             api.RegisterEntityBehaviorClass(EntityBehaviorDragonBargain.Code, typeof(EntityBehaviorDragonBargain));
             api.RegisterEntityBehaviorClass(EntityBehaviorAttackerMemory.Code, typeof(EntityBehaviorAttackerMemory));
             api.RegisterEntityBehaviorClass(EntityBehaviorClansman.Code, typeof(EntityBehaviorClansman));
+            api.RegisterEntityBehaviorClass(EntityBehaviorDragonMind.Code, typeof(EntityBehaviorDragonMind));
+            api.RegisterBlockClass(Blocks.BlockDragonEgg.ClassName, typeof(Blocks.BlockDragonEgg));
+            api.RegisterBlockEntityClass(Blocks.BlockEntityDragonEgg.ClassName, typeof(Blocks.BlockEntityDragonEgg));
             api.RegisterMountable(WyrmSeat.ClassName, WyrmSeat.GetMountable);
 
             api.Network.RegisterChannel("wyrmbond").RegisterMessageType<ConfigPacket>();
@@ -68,6 +72,7 @@ namespace Wyrmbond.Mod
             Warbands = new WarbandDirector(api, () => Config);
             // Always constructed so saved clans survive; it does nothing while EnableOrkClans is false.
             Clans = new OrkClanSystem(api, () => Config);
+            Dragons = new DragonSystem(api, () => Config);
             RegisterCommands(api);
             var channel = api.Network.GetChannel("wyrmbond");
             api.Event.PlayerJoin += plr => channel.SendPacket(new ConfigPacket { Json = Newtonsoft.Json.JsonConvert.SerializeObject(Config) }, plr);
@@ -152,6 +157,14 @@ namespace Wyrmbond.Mod
                 {
                     AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorClansman.Code });
                     added.Add("clansman");
+                }
+                if (Glob.MatchAny(cfg.DragonMindCodes, code))
+                {
+                    // Both sides: the client scales hatchlings.
+                    var mind = new JObject { ["code"] = EntityBehaviorDragonMind.Code };
+                    AddServerBehavior(type, mind);
+                    AddClientBehavior(type, (JObject)mind.DeepClone());
+                    added.Add("mind");
                 }
                 if (friendly)
                 {
@@ -302,6 +315,11 @@ namespace Wyrmbond.Mod
                         Clans.Disband(c);
                         return TextCommandResult.Success("Disbanded " + c.Name);
                     })
+                .EndSubCommand()
+                .BeginSubCommand("minds")
+                    .WithDescription("List loaded dragons with minds: names, mates, food, young, hoards (admin)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .HandleWith(_ => TextCommandResult.Success(Dragons.Describe()))
                 .EndSubCommand()
                 .BeginSubCommand("dragons")
                     .WithDescription("List your bonded dragons that are loaded")

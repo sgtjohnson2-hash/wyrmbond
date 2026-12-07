@@ -72,6 +72,23 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 - Commands: `/wyrmbond clans`, `/wyrmbond foundclan` (test: the wild orks near you found a clan), `/wyrmbond disband <id>`.
 - **Coming next:** stage 2 adds mines that strip the land, collared captives (players too, held in a pen) and the ownership switch. Stage 3 adds forges with real smelting.
 
+### Dragon minds, mates, eggs and young — `EnableDragonMinds`, `EnableDragonBreeding`, both on by default
+Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copied from Fantasy Creatures).
+- **Name and sex.** Each dragon gets an old-tongue name (some get an epithet, like "the Old") and is male or female. Look at it to see them.
+- **It remembers people.** Each dragon keeps an opinion of every person and creature that matters to it, from -100 to 100. Hurting it lowers that opinion. Hurting its mate lowers it too, and hurting its young lowers it a lot. Tribute raises it. Opinions fade back toward neutral by 1 point per in-game day, so grudges last for months.
+- **It warns first.** A hostile dragon that sees a stranger tells them to leave and gives them 20 seconds to back off or pay. After that it attacks anyone within 32 blocks of itself or its nest. It attacks at once anyone who hurts it.
+- **It respects friends.** At +40 or more a hostile dragon leaves you alone unless you hurt it.
+- **It holds grudges.** At -50 or less it hunts you anywhere within 64 blocks, tells you so, and won't bargain with you.
+- **Tribute** (gems, gold, silver, temporal gears) works on every dragon now: right-click holding it. The item goes into the dragon's hoard and is not destroyed. Enough tribute ends a grudge.
+- **It talks.** It speaks in local chat to people within 24 blocks: warnings, greetings, threats, thanks. When The BASICs is installed it uses its proximity tab, otherwise general chat. Say something within 16 blocks and the nearest dragon answers if it understood: its name, peace, eggs or young, its hoard, or "leave" (which annoys it). Idle greetings come at most once every 10 minutes per person. All lines are in `lang/en.json` (`say-*`), so you can rewrite them.
+- **Hoards are real items.** A dragon with a lair or nest carries off valuables lying within 12 blocks of it (gems, gold, silver and the like; see `HoardItems`) and keeps them with any tribute. When it dies, the hoard drops where it fell. Nothing is ever created from nothing.
+- **Mates.** An unmated adult dragon pairs with an unmated adult of the same kind and opposite sex within 400 blocks, as long as they aren't close kin. Wild dragons pair with wild ones. A bonded dragon pairs only with another dragon bonded to the same owner, within 32 blocks. The pair keep her lair or nest, and he gives up his own.
+- **Eggs need food.** A female lays only when her mate is within 64 blocks, at least 8 days have passed since her last clutch, and she has eaten enough: 120 food per egg. Food is the max health of prey she killed herself, or 15 per meat feeding from her owner. A clutch is 1 or 2 eggs, laid next to the nest. A bonded female lays only when set to Stay.
+- **Egg block.** Our own model and textures, in 5 colours. An egg must spend 5 warm days to hatch. It is warm only when a parent is within 12 blocks, or when fire, lava, a lit firepit, a forge, a bloomery or a charcoal pit is within 2 blocks. Look at an egg to see its progress. Picking up an egg from a nest gives both parents a -100 grudge against you, even if they are far away; they learn it when they next load. An egg you set down yourself is no longer "from the nest".
+- **Hatchlings.** If a parent is within 24 blocks when an egg hatches, the hatchling stays wild and follows its mother. If not, it imprints on the nearest person within 8 blocks (or the owner, for a bonded dragon's egg). A hatchling of a tameable kind is then bonded to that person. A blue one follows that person and treats them as a friend for life.
+- **Growing up.** A hatchling is the Fantasy Creatures dragon at 30% size and 30% health. It grows over 12 in-game days to full size. It won't fight until it is 40% grown, and nobody can ride it until it is fully grown. Hatchlings and dragons with a mate, nest, hoard or memories don't despawn and don't swap into Fantasy Creatures' flying form.
+- `/wyrmbond minds` (admin) lists loaded dragons with their names, mates, food, eggs laid, hoard size, how many people they remember, and how grown their young are.
+
 ### Blue dragons bargain
 - Right-click a blue (Sapphire) dragon holding **tribute** (gems, gold or silver ingots, native gold, temporal gears). It takes one item and you gain favor.
 - **Sneak + right-click with an empty hand** spends favor:
@@ -84,7 +101,7 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 
 ## Commands
 - `/wyrmbond scan` (admin): lists every Fantasy Creatures entity code loaded and what Wyrmbond added to each. **Run this first on the server.** Our default code globs come from Fantasy Creatures 0.7.2's files. If 0.8.3 renamed anything, fix the globs in the config.
-- `/wyrmbond lairs` (admin), `/wyrmbond bands` (admin)
+- `/wyrmbond lairs` (admin), `/wyrmbond bands` (admin), `/wyrmbond minds` (admin)
 - `/wyrmbond dragons`: lists your loaded bonded dragons.
 - `/wyrmbond seat <up> <forward> [side]`
 
@@ -93,8 +110,12 @@ Watched attributes on dragons:
 - `wyrmbondTamed` (bool)
 - `wyrmbondOwnerUid` (string, player UID)
 - `wyrmbondLair` (tree with x, y, z), set while the dragon guards a lair
+- `wyrmbondMind` (tree: name, sex, mate, mateName)
+- `wyrmbondYoung` (tree: born, growDays, mother, father, imprint), present while it is a hatchling
 
 ## Known risks to check in game
+- **Hatchling size**: hatchlings are shrunk on the client the same way vanilla baby animals grow, by changing that one entity's size. If the game ever shares that setting across entities, the code detects it and leaves the size alone. The hatchling then looks full-size but keeps its small hitbox and health.
+- **Dragon chat**: when The BASICs takes over chat, the vanilla chat event may not fire, so dragons might not answer what people say. Their own warnings and greetings still work.
 - **Ork clans**: children are full-size orks, because the shape can't be scaled per entity. Their paths use the game's pathfinder, so expect some orks to get stuck on cliffs. Stuck jobs are dropped after 2 minutes.
 - **Riding**: the seat offsets are guesses until someone sits on a dragon. Use `/wyrmbond seat` to tune them.
 - **Feeding**: right-clicking with meat might start eating the meat instead of feeding the dragon. If it does, tell us and we'll switch to dropping food near the dragon.

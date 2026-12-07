@@ -208,6 +208,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (!cfg.EnableRiding) return Lang.Get("wyrmbond:ride-disabled");
             if (!Taming.Tamed) return Lang.Get("wyrmbond:ride-wild");
             if (!entity.Alive) return Lang.Get("wyrmbond:ride-dead");
+            if (entity.WatchedAttributes.HasAttribute(EntityBehaviorDragonMind.YoungKey)) return Lang.Get("wyrmbond:ride-young");
             if (Taming.OwnerUid != player.PlayerUID && !cfg.AllowOthersToRide) return Lang.Get("wyrmbond:ride-notowner", Taming.OwnerName ?? "?");
             return null;
         }
@@ -242,6 +243,8 @@ namespace Wyrmbond.Mod.Behaviors
             MakePersistent();
             entity.GetBehavior<EntityBehaviorTaskAI>()?.TaskManager.StopTasks();
 
+            // A fed dragon has eaten: it counts toward eggs, as hunting does.
+            entity.GetBehavior<EntityBehaviorDragonMind>()?.AddFood(Cfg.Dragons.FoodPerFeeding);
             if (outcome == FeedOutcome.Bonded)
             {
                 Mode = "follow";
@@ -258,6 +261,23 @@ namespace Wyrmbond.Mod.Behaviors
                 Tell(player, Lang.Get("wyrmbond:fed-trust", Name, (int)Taming.Trust, (int)cfg.Taming.TrustToTame));
             }
             Save();
+        }
+
+        /// <summary>Bonds the dragon to a player without taming steps: only used when a hatchling imprints on whoever hatched it.</summary>
+        public void BondTo(IServerPlayer player, bool imprinted)
+        {
+            if (sapi == null || player == null) return;
+            Taming.Tamed = true;
+            Taming.OwnerUid = player.PlayerUID;
+            Taming.OwnerName = player.PlayerName;
+            Taming.Trust = Cfg.Taming.TrustToTame;
+            Taming.Loyalty = Cfg.Taming.LoyaltyMax;
+            Taming.LastDecayDays = entity.World.Calendar.TotalDays;
+            Mode = "follow";
+            MakePersistent();
+            WyrmbondSystem.Instance?.Lairs?.Release(entity);
+            Save();
+            sapi.Logger.Audit("[wyrmbond] {0} ({1}) {2} {3}", Name, entity.EntityId, imprinted ? "imprinted on" : "bonded with", player.PlayerName);
         }
 
         static void Tell(IServerPlayer p, string msg) => p?.SendMessage(GlobalConstants.GeneralChatGroup, msg, EnumChatType.Notification);

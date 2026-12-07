@@ -50,13 +50,23 @@ namespace Wyrmbond.Mod.Behaviors
                 favor = BargainRules.AddTribute(favor, value, cfg);
                 FavorTree.SetInt(player.PlayerUID, favor);
                 entity.WatchedAttributes.MarkPathDirty("wyrmbondFavor");
-                if (player.WorldData.CurrentGameMode != EnumGameMode.Creative) { itemslot.TakeOut(1); itemslot.MarkDirty(); }
+                // The tribute goes into its hoard (and drops if it is ever slain); it also softens old grudges.
+                var given = player.WorldData.CurrentGameMode != EnumGameMode.Creative ? itemslot.TakeOut(1) : stack.GetEmptyClone();
+                if (given != null && given.StackSize <= 0) given.StackSize = 1;
+                itemslot.MarkDirty();
                 Say(player, Lang.Get("wyrmbond:tribute", name, favor));
+                entity.GetBehavior<EntityBehaviorDragonMind>()?.ReceiveTribute(player, given, value);
                 return;
             }
 
             if (!(byEntity.Controls.Sneak && itemslot.Empty)) return;
             handled = EnumHandling.PreventSubsequent;
+            var mind = entity.GetBehavior<EntityBehaviorDragonMind>();
+            if (mind != null && mind.AttitudeTo(eplr) == Attitude.Grudge)
+            {
+                mind.SayTo(player, "refuse", Attitude.Grudge, force: true);
+                return;
+            }
 
             int have = FavorTree.GetInt(player.PlayerUID);
             var ask = BargainRules.Choose(have, wantsOath: have >= cfg.WingOathCost, cfg);
