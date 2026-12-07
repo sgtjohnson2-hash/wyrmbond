@@ -606,9 +606,9 @@ namespace Wyrmbond.Mod.Systems
             {
                 if (FoodValue(carried) > 0) { m.Assign(ClanJob.Return); return; }
                 if (carried.Block != null && TryPlanTarget(clan, rt, out var bp, out int idx)) { m.Assign(ClanJob.Build, bp, planIndex: idx); return; }
-                if (IsStockItem(carried)) { m.Assign(ClanJob.Return); return; }
-                sapi.World.SpawnItemEntity(carried, e.Pos.XYZ);
-                m.Carried = null;
+                // Nothing is thrown away: rubble goes to the spoil heap, everything else to the stockpile.
+                m.Assign(IsRubble(carried) ? ClanJob.Haul : ClanJob.Return);
+                return;
             }
 
             bool hungry = clan.Food < clan.Population * S.UpkeepPerMemberPerDay * 2;
@@ -771,6 +771,10 @@ namespace Wyrmbond.Mod.Systems
                     WorkEscort(m, clan, dt);
                     return;
 
+                case ClanJob.Haul:
+                    WorkHaul(m, clan, dt, ref accum);
+                    return;
+
                 case ClanJob.Home:
                     if (Reach(m, camp, 6, speed)) m.Finish();
                     return;
@@ -873,10 +877,10 @@ namespace Wyrmbond.Mod.Systems
                 {
                     var carried = m.Carried;
                     if (carried == null) { m.Finish(); return; }
+                    // Finds go onto real piles at the camp stockpile; food is eaten at the totem.
+                    if (FoodValue(carried) <= 0) { WorkStore(m, clan, dt, ref accum); return; }
                     if (!Reach(m, camp, 3, speed)) return;
-                    // Brought home to the totem: food is eaten, finds go on the pile.
-                    if (FoodValue(carried) > 0) clan.Food += FoodValue(carried);
-                    else Deposit(clan, carried);
+                    clan.Food += FoodValue(carried);
                     m.Carried = null;
                     m.Finish();
                     return;

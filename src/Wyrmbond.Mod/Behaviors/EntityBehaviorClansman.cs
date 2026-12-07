@@ -8,7 +8,7 @@ using Wyrmbond.Mod.Systems;
 
 namespace Wyrmbond.Mod.Behaviors
 {
-    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort }
+    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul }
 
     /// <summary>
     /// Server-side, on Fantasy Creatures orks. Dormant until the ork belongs to a clan. Carries out one job at a time,

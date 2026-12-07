@@ -118,6 +118,11 @@ namespace Wyrmbond.Core
         /// <summary>What the clan has dug up and carried home, by item code. Real items, kept at the totem.</summary>
         public Dictionary<string, int> Stock = new Dictionary<string, int>();
         public int BlocksMined;
+        /// <summary>Stockpile piles the clan made (x, y, z): real ground piles of what it dug up.</summary>
+        public List<int[]> Piles = new List<int[]>();
+        /// <summary>How many times the spoil heap has moved on because the old one got too tall.</summary>
+        public int HeapShift;
+        public int BlocksHauled;
         public bool PenReady;
         /// <summary>Captive keys: player uid, or "e:"+entity id.</summary>
         public List<string> Captives = new List<string>();
@@ -324,6 +329,8 @@ namespace Wyrmbond.Core
     public static class PenPlan
     {
         public static (int dx, int dz) Center(ClanSettings s) => (0, s.PenOffset);
+        /// <summary>The gate cell of the pen's ring, on the side facing camp. It's built like the rest; orks take it out to let a captive in.</summary>
+        public static (int dx, int dz) Gate(ClanSettings s) => (0, s.PenOffset - s.PenRadius);
     }
 
     /// <summary>

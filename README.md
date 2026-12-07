@@ -78,8 +78,9 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 - The pit is a terraced open cut. Each layer down is one block narrower, so orks can walk down the steps.
 - Its radius grows with the clan (4 + 2 per square root of members) with no limit, and it goes as deep as it is wide. Every time it widens, the orks cut the new ring from the top down, so it keeps stripping the land around it.
 - Every block is dug by an ork, or a collared ork slave, standing next to it with bare hands. Harder blocks take longer (2.5 s per point of resistance). Every block counts against the shared block budget (`OrkBlockChangesPerSecond`, scaled by the load governor).
-- Ore, nuggets, gems, crystals, coal, clay, flint, sulfur and the like (`MineKeepItems`) are carried back to the totem into the clan's stock. `/wyrmbond clans` shows the stock; stage 3 forges will smelt it.
-- Plain stone, soil, sand and gravel drops are left as rubble and vanish (no item litter piling up). Other drops are left on the ground.
+- Each block dug is one load, and the digger carries it. Finds (ore, nuggets, gems, crystals, coal, clay, flint, sulfur and the like, see `MineKeepItems`) go to the **camp stockpile**. Rubble goes to the **spoil heap**. Nothing is deleted.
+- **Stockpile**: real vanilla ground piles (the same piles a player makes with sneak + right-click) on cells inside the camp, in rows with walkways, spiralling out as it fills. Blocks the game can't pile are set down as blocks. Items with no pile form in the game are laid on the ground there, and the server's normal item despawn applies to them. `/wyrmbond clans` counts what is really on the piles.
+- **Spoil heap**: east of the pit, past its rim. Soil, sand and gravel are placed back as blocks, building a mound, lowest spot first. Loose stones go into piles around its foot. Once a mound is 6 blocks high, the next heap starts 12 blocks further out. As the pit widens it will eat old heaps, and those loads get dug and hauled again.
 - Orks never dig the mantle, never dig next to water or lava (no flooding the pit), never dig inside Holy Order land, and never dig their own camp.
 
 **Anyone's land (Bill's rule)**
@@ -90,10 +91,10 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 - Turn the switch off and orks skip claimed land.
 
 **Captives**
-- At 8 members a clan builds a closed log pen (7×7 ring, 2 high, no gate) south of its palisade.
-- Once 80% of the pen stands, a blow from a clan ork that would kill an enemy in their land (or on a raid) leaves the victim at 1 HP instead. The orks collar the victim and their attacker drags them to the pen and lifts them over the fence.
+- At 8 members a clan builds a log pen (7×7 ring, 2 high) south of its palisade. Its gate is just two more logs in the ring, facing camp.
+- Once 80% of the pen stands, a blow from a clan ork that would kill an enemy in their land (or on a raid) leaves the victim at 1 HP instead. The orks collar the victim and their attacker leads them to the pen. A captive player is pulled along by tugs on the lead (the same push the game gives you when you're hit, just weaker), and an NPC captive walks. Nobody is teleported. The ork waits if the captive lags. At the pen it takes the two gate logs out and carries them, pulls the captive through into the middle, and puts the logs back. If it has no logs, the gap stays open until the camp's builders fill it.
 - This applies to players (outside Holy Order land, or anywhere on a raid), orks of other clans, goblins and Holy Order men.
-- Collared orks work the clan's mine as slaves and can't fight. An unwatched slave (no adult of the clan within 16 blocks) has a 5% chance per day to slip away. Captives eat half an ork's share of the clan's food.
+- Collared orks aren't penned. They're put straight to work in the clan's mine, can't fight, and wait by the camp between jobs. An unwatched slave (no adult of the clan within 16 blocks) has a 5% chance per day to slip away. Captives eat half an ork's share of the clan's food.
 - A captive player who gets out of the pen and is seen by an adult ork within 20 blocks is attacked again, then beaten down and dragged back. A player who gets past the clan's land (plus 8 blocks) is free. A player who dies respawns free.
 - Any other player can free a captive by sneak + right-clicking with an empty hand, if no adult ork of that clan is within 8 blocks.
 - Holy Order men get the agreed attributes (`wyrmbondCaptiveOf`, `wyrmbondPen`); holyorder decides how they act. Removing both attributes frees a captive.
@@ -140,7 +141,7 @@ Watched attributes on dragons:
 - `wyrmbondYoung` (tree: born, growDays, mother, father, imprint), present while it is a hatchling
 
 ## Known risks to check in game
-- **Dragging captive players** moves them in small teleports behind the ork that holds them. Expect some rubber-banding on the captive's screen.
+- **Leading captive players** uses the game's knockback push, sent to the captive's client. If a server's anti-cheat or another mod fights knockback, the lead won't pull them.
 - **Pit paths**: orks walk down the pit's steps with the game's pathfinder. A digger that can't reach its block gives that block up after 2 minutes.
 - **Hatchling size**: hatchlings are shrunk on the client the same way vanilla baby animals grow, by changing that one entity's size. If the game ever shares that setting across entities, the code detects it and leaves the size alone. The hatchling then looks full-size but keeps its small hitbox and health.
 - **Dragon chat**: when The BASICs takes over chat, the vanilla chat event may not fire, so dragons might not answer what people say. Their own warnings and greetings still work.
