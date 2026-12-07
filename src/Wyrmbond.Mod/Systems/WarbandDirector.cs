@@ -71,6 +71,7 @@ namespace Wyrmbond.Mod.Systems
             {
                 var e = sapi.World.GetEntityById(id);
                 if (e == null || !e.Alive || e.State != EnumEntityState.Active) { if (e == null || !e.Alive) tracked.Remove(id); continue; }
+                if (c.EnableOrkClans && OrkClanSystem.IsClansman(e)) continue; // clans run their own war
                 entities[id] = e;
                 var target = TaskTargets.ActiveTarget(e);
                 fighters.Add(new Fighter

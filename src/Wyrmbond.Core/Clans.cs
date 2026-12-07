@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Wyrmbond.Core
+{
+    public class ClanSettings
+    {
+        // Founding
+        /// <summary>A wild ork band at least this big, with no clan near, settles and founds a clan.</summary>
+        public int FoundingMinBand = 4;
+        public int MaxClans = 6;
+        public double MinClanSpacing = 250;
+        /// <summary>How far from the band to look for a ruin to settle in.</summary>
+        public int RuinSearchRadius = 48;
+
+        // Population
+        /// <summary>Satiety the clan must have eaten (stored) to bear one child.</summary>
+        public double BirthCost = 600;
+        public int MaxBirthsPerDay = 3;
+        /// <summary>In-game days between births for one mother.</summary>
+        public double MotherCooldownDays = 3;
+        /// <summary>Satiety each member eats per in-game day (bodied or off-screen).</summary>
+        public double UpkeepPerMemberPerDay = 25;
+        public double GrowUpDays = 6;
+        /// <summary>
+        /// CPU budget. Members beyond these caps live off-screen in the camp: born for real, they eat and count for
+        /// war strength, and take a body when one is free. No hard population cap; food is the limit.
+        /// </summary>
+        public int BodiedCapPerClan = 30;
+        public int BodiedCapGlobal = 120;
+
+        // Territory
+        public double TerritoryBase = 32;
+        public double TerritoryPerSqrtMember = 8;
+        public double TerritoryMax = 160;
+
+        // War
+        /// <summary>Bloodlust gained per in-game day without a fight. At 100 the clan goes raiding.</summary>
+        public double BloodlustPerDay = 20;
+        public double BloodlustFromBattle = -60;
+        public double RaidRange = 700;
+        /// <summary>Fraction of adults who march on a raid.</summary>
+        public double RaidFraction = 0.6;
+        public double RaidHours = 6;
+        /// <summary>With no rival in reach, a clan this big splits and the halves go to war.</summary>
+        public int SplitMinSize = 16;
+
+        // Work
+        public double ChopSeconds = 8;
+        public double PlaceSeconds = 2;
+        public int PalisadeRadius = 9;
+        public int PalisadeHeight = 2;
+        public int HutsPerTenMembers = 1;
+    }
+
+    public class ClanState
+    {
+        public int Id;
+        public string Name;
+        public double X, Y, Z;
+        public int Dimension;
+        public double FoundedDays;
+        public List<long> Bodied = new List<long>();
+        public int OffScreen;
+        public double Food;
+        public double Bloodlust;
+        public double LastTickDays = -1;
+        public int ParentClan;          // clan it split from, 0 if founded
+        public int AtWarWith;           // clan id, 0 if none
+        public double RaidUntilHours = -1;
+        public int RaidTargetClan;
+        public double LastBattleDays;
+        public int Born, Died;
+        public Dictionary<long, double> MotherLastBirth = new Dictionary<long, double>();
+        public int BuildIndex;          // next block of the build plan
+        public int Kills;
+        /// <summary>Entity code new members are born as (the founders' kind).</summary>
+        public string BodyCode;
+
+        public int Population => Bodied.Count + OffScreen;
+    }
+
+    public enum ClanIntent { Settle, Raid, Split }
+
+    public static class ClanRules
+    {
+        public static double TerritoryRadius(ClanState c, ClanSettings s) =>
+            Math.Min(s.TerritoryMax, s.TerritoryBase + s.TerritoryPerSqrtMember * Math.Sqrt(Math.Max(0, c.Population)));
+
+        public static bool InTerritory(ClanState c, double x, double z, ClanSettings s)
+        {
+            double r = TerritoryRadius(c, s);
+            return (x - c.X) * (x - c.X) + (z - c.Z) * (z - c.Z) <= r * r;
+        }
+
+        public static bool CanFound(double x, double z, IEnumerable<ClanState> clans, int bandSize, ClanSettings s)
+        {
+            if (bandSize < s.FoundingMinBand) return false;
+            var list = clans.ToList();
+            if (list.Count >= s.MaxClans) return false;
+            return list.All(c => (c.X - x) * (c.X - x) + (c.Z - z) * (c.Z - z) >= s.MinClanSpacing * s.MinClanSpacing);
+        }
+
+        /// <summary>Eats the day's upkeep. Returns how many off-screen members starve to death (bodied ones are handled by the caller: it picks who).</summary>
+        public static int Upkeep(ClanState c, double days, ClanSettings s, out int bodiedStarving)
+        {
+            bodiedStarving = 0;
+            double need = c.Population * s.UpkeepPerMemberPerDay * days;
+            if (c.Food >= need) { c.Food -= need; return 0; }
+            double shortfall = need - c.Food;
+            c.Food = 0;
+            int starve = (int)Math.Ceiling(shortfall / Math.Max(1, s.UpkeepPerMemberPerDay * Math.Max(days, 1)) * 0.25);
+            int offDeaths = Math.Min(c.OffScreen, starve);
+            c.OffScreen -= offDeaths;
+            bodiedStarving = starve - offDeaths;
+            c.Died += offDeaths;
+            return offDeaths;
+        }
+
+        /// <summary>
+        /// How many children are born now. Each needs an adult mother off cooldown, an adult father in the clan,
+        /// and BirthCost of eaten food. Mothers are listed by id; off-screen members count as mothers too (id 0).
+        /// </summary>
+        public static List<long> Births(ClanState c, IList<long> adultMothers, int adultFathers, int offScreenAdults, double nowDays, ClanSettings s)
+        {
+            var births = new List<long>();
+            if (adultFathers + offScreenAdults / 2 <= 0) return births;
+            var candidates = adultMothers.Where(m => !c.MotherLastBirth.TryGetValue(m, out var t) || nowDays - t >= s.MotherCooldownDays).ToList();
+            // Off-screen mothers: assume half the off-screen adults, each able to bear every cooldown period.
+            int offMothers = offScreenAdults / 2;
+            double offReady = c.MotherLastBirth.TryGetValue(0, out var lastOff) ? nowDays - lastOff : double.MaxValue;
+            while (births.Count < s.MaxBirthsPerDay && c.Food >= s.BirthCost)
+            {
+                if (candidates.Count > 0)
+                {
+                    var m = candidates[0];
+                    candidates.RemoveAt(0);
+                    births.Add(m);
+                    c.MotherLastBirth[m] = nowDays;
+                }
+                else if (offMothers > 0 && offReady >= s.MotherCooldownDays / Math.Max(1, offMothers))
+                {
+                    births.Add(0);
+                    c.MotherLastBirth[0] = nowDays;
+                    offReady = 0;
+                    offMothers = 0;
+                }
+                else break;
+                c.Food -= s.BirthCost;
+                c.Born++;
+            }
+            return births;
+        }
+
+        public static void Bloodlust(ClanState c, double days, ClanSettings s)
+        {
+            c.Bloodlust = Math.Max(0, Math.Min(150, c.Bloodlust + days * s.BloodlustPerDay));
+        }
+
+        public static void Fought(ClanState c, double nowDays, ClanSettings s)
+        {
+            c.Bloodlust = Math.Max(0, c.Bloodlust + s.BloodlustFromBattle);
+            c.LastBattleDays = nowDays;
+        }
+
+        /// <summary>
+        /// Decide what a clan's war urge does now: raid the nearest rival in range, or, with none and enough members,
+        /// split into two clans that hate each other. Orks love war: an outside enemy in their land (handled by the caller)
+        /// always comes first, rivals second, kin last.
+        /// </summary>
+        public static ClanIntent DecideWar(ClanState c, IEnumerable<ClanState> all, ClanSettings s, out ClanState target)
+        {
+            target = null;
+            if (c.Bloodlust < 100 || c.RaidTargetClan != 0) return ClanIntent.Settle;
+            ClanState best = null; double bestD = double.MaxValue;
+            foreach (var o in all)
+            {
+                if (o.Id == c.Id || o.Population == 0 || o.Dimension != c.Dimension) continue;
+                double d = Math.Sqrt((o.X - c.X) * (o.X - c.X) + (o.Z - c.Z) * (o.Z - c.Z));
+                if (d > s.RaidRange) continue;
+                // Sworn enemies first, then the nearest.
+                double score = d - (o.Id == c.AtWarWith ? 10000 : 0);
+                if (score < bestD) { bestD = score; best = o; }
+            }
+            if (best != null) { target = best; return ClanIntent.Raid; }
+            if (c.Population >= s.SplitMinSize) return ClanIntent.Split;
+            return ClanIntent.Settle;
+        }
+
+        public static int RaidPartySize(int adults, ClanSettings s) => Math.Max(adults > 0 ? 1 : 0, (int)Math.Round(adults * s.RaidFraction));
+
+        /// <summary>Sum strength used when two off-screen forces meet: bodies count fully, off-screen members at half (they must walk there).</summary>
+        public static double Strength(ClanState c) => c.Bodied.Count + c.OffScreen * 0.5;
+    }
+
+    /// <summary>A block the clan wants placed, relative to the camp center.</summary>
+    public struct PlanBlock
+    {
+        public int Dx, Dy, Dz;
+        public string Part;
+        public PlanBlock(int dx, int dy, int dz, string part) { Dx = dx; Dy = dy; Dz = dz; Part = part; }
+    }
+
+    /// <summary>
+    /// Crude ork camp built from logs only (logs are what orks can get with bare hands): a war totem, a ring palisade
+    /// with two gaps, log huts as the clan grows, and boundary totems at the edge of the territory.
+    /// </summary>
+    public static class CampPlanner
+    {
+        public static List<PlanBlock> Plan(int population, double territoryRadius, ClanSettings s)
+        {
+            var plan = new List<PlanBlock>();
+            // 1. War totem, 3 high, in the middle.
+            for (int y = 0; y < 3; y++) plan.Add(new PlanBlock(0, y, 0, "totem"));
+
+            // 2. Palisade ring with gates on the east and west.
+            int r = s.PalisadeRadius;
+            var ring = new List<(int, int)>();
+            for (int a = 0; a < 360; a += 3)
+            {
+                double rad = a * Math.PI / 180;
+                int dx = (int)Math.Round(Math.Cos(rad) * r), dz = (int)Math.Round(Math.Sin(rad) * r);
+                if (Math.Abs(dz) <= 1 && Math.Abs(dx) >= r - 1) continue; // gates
+                if (!ring.Contains((dx, dz))) ring.Add((dx, dz));
+            }
+            for (int y = 0; y < s.PalisadeHeight; y++)
+                foreach (var (dx, dz) in ring) plan.Add(new PlanBlock(dx, y, dz, "palisade"));
+
+            // 3. Huts: 3x3 log rings, 2 high, one per ten members, inside the palisade.
+            int huts = Math.Max(1, population / 10 * Math.Max(1, s.HutsPerTenMembers));
+            var hutSpots = new[] { (-5, -5), (5, -5), (-5, 5), (5, 5), (0, -6), (0, 6) };
+            for (int h = 0; h < Math.Min(huts, hutSpots.Length); h++)
+            {
+                var (hx, hz) = hutSpots[h];
+                for (int y = 0; y < 2; y++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dz = -1; dz <= 1; dz++)
+                        {
+                            if (dx == 0 && dz == 0) continue;
+                            if (y == 0 && dx == 0 && dz == 1) continue; // doorway
+                            plan.Add(new PlanBlock(hx + dx, y, hz + dz, "hut"));
+                        }
+            }
+
+            // 4. Boundary totems marking the tribe's land, 2 high, at the 8 compass points.
+            int tr = (int)territoryRadius;
+            for (int i = 0; i < 8; i++)
+            {
+                double rad = i * Math.PI / 4;
+                int dx = (int)Math.Round(Math.Cos(rad) * tr), dz = (int)Math.Round(Math.Sin(rad) * tr);
+                for (int y = 0; y < 2; y++) plan.Add(new PlanBlock(dx, y, dz, "boundary"));
+            }
+            return plan;
+        }
+    }
+
+    public static class OrkNames
+    {
+        static readonly string[] A = { "Gr", "Ug", "Kr", "Mog", "Zug", "Brak", "Durg", "Sk", "Gor", "Nar", "Ruk", "Thr", "Vrog", "Az" };
+        static readonly string[] B = { "ukk", "ash", "og", "ak", "ul", "rot", "gul", "ub", "ish", "oth", "uz", "ar" };
+        static readonly string[] Tribe1 = { "Blood", "Skull", "Black", "Iron", "Rot", "Bone", "Red", "Broken", "Gut", "Ash" };
+        static readonly string[] Tribe2 = { "fang", "tusk", "maw", "hand", "eye", "axe", "jaw", "claw", "skin", "teeth" };
+
+        public static string Person(Random r) => A[r.Next(A.Length)] + B[r.Next(B.Length)];
+        public static string Tribe(Random r) => Tribe1[r.Next(Tribe1.Length)] + Tribe2[r.Next(Tribe2.Length)];
+    }
+
+    public static class RuinRules
+    {
+        /// <summary>Default globs for blocks that mark old ruins in vanilla world generation.</summary>
+        public static readonly string[] DefaultRuinBlocks =
+        {
+            "game:*cobblestone*", "game:*brick*", "game:*aged*", "game:*mossy*", "game:*ruined*", "game:*rusty*", "game:*crackedbrick*",
+        };
+
+        /// <summary>Picks the densest cell of ruin blocks. Input: (dx, dz) offsets of ruin blocks found. Returns null if too few.</summary>
+        public static (int dx, int dz)? BestCell(IEnumerable<(int dx, int dz)> hits, int cellSize = 12, int minHits = 12)
+        {
+            var counts = new Dictionary<(int, int), int>();
+            foreach (var (dx, dz) in hits)
+            {
+                var key = ((int)Math.Floor(dx / (double)cellSize), (int)Math.Floor(dz / (double)cellSize));
+                counts[key] = counts.TryGetValue(key, out var n) ? n + 1 : 1;
+            }
+            if (counts.Count == 0) return null;
+            var best = counts.OrderByDescending(kv => kv.Value).First();
+            if (best.Value < minHits) return null;
+            return (best.Key.Item1 * cellSize + cellSize / 2, best.Key.Item2 * cellSize + cellSize / 2);
+        }
+    }
+}

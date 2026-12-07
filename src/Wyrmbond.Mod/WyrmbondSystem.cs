@@ -29,6 +29,7 @@ namespace Wyrmbond.Mod
         ICoreServerAPI sapi;
         public LairSystem Lairs;
         public WarbandDirector Warbands;
+        public OrkClanSystem Clans;
         readonly List<string> injectionReport = new();
 
         public override double ExecuteOrder() => 0.3;
@@ -40,6 +41,7 @@ namespace Wyrmbond.Mod
             api.RegisterEntityBehaviorClass(EntityBehaviorDirected.Code, typeof(EntityBehaviorDirected));
             api.RegisterEntityBehaviorClass(EntityBehaviorDragonBargain.Code, typeof(EntityBehaviorDragonBargain));
             api.RegisterEntityBehaviorClass(EntityBehaviorAttackerMemory.Code, typeof(EntityBehaviorAttackerMemory));
+            api.RegisterEntityBehaviorClass(EntityBehaviorClansman.Code, typeof(EntityBehaviorClansman));
             api.RegisterMountable(WyrmSeat.ClassName, WyrmSeat.GetMountable);
 
             api.Network.RegisterChannel("wyrmbond").RegisterMessageType<ConfigPacket>();
@@ -62,6 +64,8 @@ namespace Wyrmbond.Mod
             LoadConfig(api);
             Lairs = new LairSystem(api, () => Config);
             Warbands = new WarbandDirector(api, () => Config);
+            // Always constructed so saved clans survive; it does nothing while EnableOrkClans is false.
+            Clans = new OrkClanSystem(api, () => Config);
             RegisterCommands(api);
             var channel = api.Network.GetChannel("wyrmbond");
             api.Event.PlayerJoin += plr => channel.SendPacket(new ConfigPacket { Json = Newtonsoft.Json.JsonConvert.SerializeObject(Config) }, plr);
@@ -141,6 +145,11 @@ namespace Wyrmbond.Mod
                     AddServerBehavior(type, mount);
                     AddClientBehavior(type, (JObject)mount.DeepClone());
                     added.Add("mount");
+                }
+                if (Glob.MatchAny(cfg.ClanOrkCodes, code) && HasTaskAi(type))
+                {
+                    AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorClansman.Code });
+                    added.Add("clansman");
                 }
                 if (friendly)
                 {
@@ -270,6 +279,28 @@ namespace Wyrmbond.Mod
                     .HandleWith(_ => TextCommandResult.Success($"Tracking {Warbands.TrackedCount} orks/goblins. Bands: " +
                         string.Join("; ", Warbands.Bands.Where(b => b.Members.Count > 1).Select(b => $"{b.Members.Count} near {b.Leader.X:0} {b.Leader.Z:0}"))))
                 .EndSubCommand()
+                .BeginSubCommand("clans")
+                    .WithDescription("List ork clans (admin)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .HandleWith(_ => TextCommandResult.Success(Clans.Describe()))
+                .EndSubCommand()
+                .BeginSubCommand("foundclan")
+                    .WithDescription("Make the wild orks within 32 blocks of you found a clan (admin, for testing)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .HandleWith(args => FoundHere(api, args))
+                .EndSubCommand()
+                .BeginSubCommand("disband")
+                    .WithDescription("Disband an ork clan; its orks go wild again (admin)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .WithArgs(parsers.Int("clanId"))
+                    .HandleWith(args =>
+                    {
+                        var c = Clans.Get((int)args[0]);
+                        if (c == null) return TextCommandResult.Error("No such clan.");
+                        Clans.Disband(c);
+                        return TextCommandResult.Success("Disbanded " + c.Name);
+                    })
+                .EndSubCommand()
                 .BeginSubCommand("dragons")
                     .WithDescription("List your bonded dragons that are loaded")
                     .HandleWith(args => MyDragons(api, args))
@@ -279,6 +310,17 @@ namespace Wyrmbond.Mod
                     .WithArgs(parsers.Double("up"), parsers.Double("forward"), parsers.OptionalDouble("side", 0))
                     .HandleWith(args => Seat(args))
                 .EndSubCommand();
+        }
+
+        TextCommandResult FoundHere(ICoreServerAPI api, TextCommandCallingArgs args)
+        {
+            if (!Config.EnableOrkClans) return TextCommandResult.Error("Ork clans are switched off (EnableOrkClans).");
+            var plr = args.Caller.Player?.Entity;
+            if (plr == null) return TextCommandResult.Error("Players only.");
+            var orks = api.World.GetEntitiesAround(plr.Pos.XYZ, 32, 16, e => e.Alive && !OrkClanSystem.IsClansman(e) && Glob.MatchAny(Config.ClanOrkCodes, e.Code.ToString())).ToList();
+            if (orks.Count == 0) return TextCommandResult.Error("No wild orks within 32 blocks.");
+            var c = Clans.Found(orks, null);
+            return TextCommandResult.Success($"{c.Name} (#{c.Id}) founded by {orks.Count} orks at {c.X:0} {c.Y:0} {c.Z:0}.");
         }
 
         TextCommandResult Scan(ICoreServerAPI api)

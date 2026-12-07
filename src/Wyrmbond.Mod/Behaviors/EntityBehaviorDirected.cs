@@ -51,7 +51,7 @@ namespace Wyrmbond.Mod.Behaviors
         }
 
         /// <summary>Walk towards a point for up to `seconds`. Fighting is still allowed unless vetoAttack.</summary>
-        public void MoveTo(Vec3d target, float moveSpeed, float arriveDistance, double seconds, bool vetoAttack, string reason = "move")
+        public void MoveTo(Vec3d target, float moveSpeed, float arriveDistance, double seconds, bool vetoAttack, string reason = "move", bool pathfind = false)
         {
             if (taskAi?.PathTraverser == null || !entity.Alive) return;
             // Don't restart an identical order every tick.
@@ -71,7 +71,18 @@ namespace Wyrmbond.Mod.Behaviors
                 if (t == null) continue;
                 if (TaskTargets.IsWander(t) || (vetoAttack && TaskTargets.IsTargeting(t))) tm.StopTask(t.GetType());
             }
-            taskAi.PathTraverser.WalkTowards(goal, speed, arriveDist, Arrived, Arrived);
+            Failed = false;
+            if (!pathfind || !taskAi.PathTraverser.NavigateTo_Async(goal, speed, arriveDist, Arrived, Stuck, Stuck, 2000))
+                taskAi.PathTraverser.WalkTowards(goal, speed, arriveDist, Arrived, Stuck);
+        }
+
+        /// <summary>Set when the last move got stuck or found no path.</summary>
+        public bool Failed { get; private set; }
+
+        void Stuck()
+        {
+            Failed = true;
+            if (goal != null) Clear();
         }
 
         /// <summary>Stand still and don't engage, for `seconds` (goblins waiting for the orks to close).</summary>

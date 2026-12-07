@@ -6,7 +6,7 @@ namespace Wyrmbond.Mod
     /// <summary>Server config, ModConfig/wyrmbond.json. Entity codes are globs; check them with /wyrmbond scan.</summary>
     public class WyrmbondConfig
     {
-        public string ConfigVersion = "0.1.0";
+        public string ConfigVersion = "0.2.0";
 
         // ---- Which Fantasy Creatures entities we work with ----
         /// <summary>Hostile dragons that can be beaten, tamed and ridden, and that hold lairs.</summary>
@@ -66,6 +66,30 @@ namespace Wyrmbond.Mod
         public int MaxTrackedFighters = 300;
         public double RallySpeed = 0.03;
         public double RoutSpeed = 0.045;
+
+        // ---- Ork clans (one switch; turn off when another orc faction mod takes over) ----
+        public bool EnableOrkClans = true;
+        public ClanSettings Clans = new();
+        /// <summary>Ork entity types that can found and join clans (Fantasy Creatures orks).</summary>
+        public List<string> ClanOrkCodes = new() { "fantasycreatures:ork-*", "fantasycreatures:orc-*" };
+        /// <summary>Animals clan hunters go after.</summary>
+        public List<string> HuntableCodes = new()
+        {
+            "game:hare-*", "game:deer-*", "game:pig-*", "game:sheep-*", "game:chicken-*", "game:goat-*",
+            "game:moose-*", "game:aurochs-*", "game:fox-*", "game:raccoon-*", "game:bighorn*", "game:caribou-*", "game:bison-*",
+        };
+        /// <summary>Non-ork enemies the clans attack on sight in their land (players always count). Holy Order men by default.</summary>
+        public List<string> ClanEnemyCodes = new() { "holyorder:*" };
+        /// <summary>Logs orks will fell. Only natural (grown) logs, so they don't tear down their own camp.</summary>
+        public List<string> ChoppableLogs = new() { "game:log-grown-*", "game:logsection-grown-*" };
+        public List<string> RuinBlocks = new(RuinRules.DefaultRuinBlocks);
+        /// <summary>Server-wide limit on block breaks/places by orks, per second.</summary>
+        public double OrkBlockChangesPerSecond = 4;
+        public double ClanTickSeconds = 1.0;
+        /// <summary>Members given new work per clan tick (round-robin), the main CPU knob.</summary>
+        public int ClanMembersPerTick = 16;
+        public float WorkSpeed = 0.03f;
+        public float RaidSpeed = 0.04f;
 
         // ---- Bargaining ----
         public bool EnableBargaining = true;
