@@ -45,6 +45,11 @@ namespace Wyrmbond.Mod.Systems
         {
             get
             {
+                // Fair share against holyorder/magesguild when offered, else the server-wide factor. Looked up every time.
+                if (sapi.ObjectCache.TryGetValue("holyorder.governor.share", out var sh) && sh is Func<string, double> share)
+                {
+                    try { return Math.Clamp(share("wyrmbond"), 0, 1); } catch { }
+                }
                 if (sapi.ObjectCache.TryGetValue("holyorder.governor.factor", out var f) && f is Func<double> shared)
                 {
                     try { return Math.Clamp(shared(), 0, 1); } catch { }
