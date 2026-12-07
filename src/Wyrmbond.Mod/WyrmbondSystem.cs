@@ -1,0 +1,342 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using Newtonsoft.Json.Linq;
+using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
+using Vintagestory.API.Config;
+using Vintagestory.API.Datastructures;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
+using Vintagestory.GameContent;
+using Wyrmbond.Core;
+using Wyrmbond.Mod.Behaviors;
+using Wyrmbond.Mod.Systems;
+
+namespace Wyrmbond.Mod
+{
+    /// <summary>
+    /// Add-on for Fantasy Creatures (Reborn). Ships none of its files: at load time it adds our own behaviors to its
+    /// entity types (matched by code globs from the config) and applies the optional spawn/health/drop tuning.
+    /// </summary>
+    public class WyrmbondSystem : ModSystem
+    {
+        public static WyrmbondConfig Config;
+        public static WyrmbondSystem Instance;
+        const string ConfigFile = "wyrmbond.json";
+
+        ICoreServerAPI sapi;
+        public LairSystem Lairs;
+        public WarbandDirector Warbands;
+        readonly List<string> injectionReport = new();
+
+        public override double ExecuteOrder() => 0.3;
+
+        public override void Start(ICoreAPI api)
+        {
+            Instance = this;
+            api.RegisterEntityBehaviorClass(EntityBehaviorWyrmMount.Code, typeof(EntityBehaviorWyrmMount));
+            api.RegisterEntityBehaviorClass(EntityBehaviorDirected.Code, typeof(EntityBehaviorDirected));
+            api.RegisterEntityBehaviorClass(EntityBehaviorDragonBargain.Code, typeof(EntityBehaviorDragonBargain));
+            api.RegisterEntityBehaviorClass(EntityBehaviorAttackerMemory.Code, typeof(EntityBehaviorAttackerMemory));
+            api.RegisterMountable(WyrmSeat.ClassName, WyrmSeat.GetMountable);
+
+            api.Network.RegisterChannel("wyrmbond").RegisterMessageType<ConfigPacket>();
+        }
+
+        public override void StartClientSide(Vintagestory.API.Client.ICoreClientAPI capi)
+        {
+            // Until the server sends its config, use defaults. The rider's client runs the flight, so it needs the server's numbers.
+            Config ??= new WyrmbondConfig();
+            capi.Network.GetChannel("wyrmbond").SetMessageHandler<ConfigPacket>(p =>
+            {
+                try { Config = ParseConfig(p.Json) ?? Config; }
+                catch (Exception e) { capi.Logger.Warning("[wyrmbond] Bad config from server: {0}", e.Message); }
+            });
+        }
+
+        public override void StartServerSide(ICoreServerAPI api)
+        {
+            sapi = api;
+            LoadConfig(api);
+            Lairs = new LairSystem(api, () => Config);
+            Warbands = new WarbandDirector(api, () => Config);
+            RegisterCommands(api);
+            var channel = api.Network.GetChannel("wyrmbond");
+            api.Event.PlayerJoin += plr => channel.SendPacket(new ConfigPacket { Json = Newtonsoft.Json.JsonConvert.SerializeObject(Config) }, plr);
+        }
+
+        static readonly Newtonsoft.Json.JsonSerializerSettings JsonSettings = new() { ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace };
+
+        public static WyrmbondConfig ParseConfig(string json) => Newtonsoft.Json.JsonConvert.DeserializeObject<WyrmbondConfig>(json, JsonSettings);
+
+        void LoadConfig(ICoreAPI api)
+        {
+            // Read it ourselves with Replace semantics: the default loader would append to the default lists on every start.
+            string path = System.IO.Path.Combine(GamePaths.ModConfig, ConfigFile);
+            try
+            {
+                Config = System.IO.File.Exists(path) ? ParseConfig(System.IO.File.ReadAllText(path)) : null;
+            }
+            catch (Exception e)
+            {
+                api.Logger.Error("[wyrmbond] {0} is broken ({1}); using defaults and not overwriting it.", ConfigFile, e.Message);
+                Config = new WyrmbondConfig();
+                return;
+            }
+            Config ??= new WyrmbondConfig();
+            api.StoreModConfig(Config, ConfigFile);
+        }
+
+        // ---------------- injection ----------------
+        public override void AssetsFinalize(ICoreAPI api)
+        {
+            if (api.Side != EnumAppSide.Server) return;
+            Config ??= new WyrmbondConfig();
+            var cfg = Config;
+            injectionReport.Clear();
+            int fc = 0;
+
+            foreach (var type in api.World.EntityTypes)
+            {
+                string code = type.Code.ToString();
+                if (type.Code.Domain == "fantasycreatures") fc++;
+
+                if (type.Code.Path == "player" && type.Code.Domain == "game")
+                {
+                    AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorAttackerMemory.Code });
+                    continue;
+                }
+
+                bool tameable = Glob.MatchAny(cfg.TameableDragonCodes, code);
+                bool friendly = Glob.MatchAny(cfg.FriendlyDragonCodes, code);
+                bool ork = Glob.MatchAny(cfg.OrkCodes, code);
+                bool goblin = Glob.MatchAny(cfg.GoblinCodes, code);
+                var added = new List<string>();
+
+                if (tameable || friendly || ork || goblin)
+                {
+                    if (HasTaskAi(type))
+                    {
+                        AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorDirected.Code });
+                        added.Add("directed");
+                    }
+                }
+                if (tameable && !friendly)
+                {
+                    var mount = new JObject
+                    {
+                        ["code"] = EntityBehaviorWyrmMount.Code,
+                        ["seats"] = new JArray(new JObject
+                        {
+                            ["seatId"] = "pilot",
+                            ["apName"] = "wyrmbond-noap",
+                            ["selectionBox"] = "wyrmbond-noap",
+                            ["controllable"] = true,
+                            ["eyeHeight"] = cfg.RiderEyeHeight,
+                        }),
+                    };
+                    // Both sides: the rider's client runs the dragon's flight physics, like vanilla mounts.
+                    AddServerBehavior(type, mount);
+                    AddClientBehavior(type, (JObject)mount.DeepClone());
+                    added.Add("mount");
+                }
+                if (friendly)
+                {
+                    AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorDragonBargain.Code });
+                    added.Add("bargain");
+                }
+
+                foreach (var g in cfg.Tuning)
+                {
+                    if (!Glob.MatchAny(g.Codes, code)) continue;
+                    string t = ApplyTuning(type, g);
+                    if (t != null) added.Add(t);
+                    break;
+                }
+
+                if (added.Count > 0) injectionReport.Add(code + ": " + string.Join(", ", added));
+            }
+
+            if (fc == 0)
+                api.Logger.Warning("[wyrmbond] No fantasycreatures entities found. Is Fantasy Creatures Reborn installed? Wyrmbond does nothing without it.");
+            api.Logger.Notification("[wyrmbond] Added behaviors/tuning to {0} entity types ({1} fantasycreatures types seen).", injectionReport.Count, fc);
+        }
+
+        static bool HasTaskAi(EntityProperties type) =>
+            type.Server?.BehaviorsAsJsonObj?.Any(b => b["code"].AsString() == "taskai") == true;
+
+        static void AddServerBehavior(EntityProperties type, JObject json)
+        {
+            if (type.Server == null) return;
+            type.Server.BehaviorsAsJsonObj = Append(type.Server.BehaviorsAsJsonObj, json);
+        }
+
+        static void AddClientBehavior(EntityProperties type, JObject json)
+        {
+            if (type.Client == null) return;
+            type.Client.BehaviorsAsJsonObj = Append(type.Client.BehaviorsAsJsonObj, json);
+        }
+
+        static JsonObject[] Append(JsonObject[] arr, JObject json)
+        {
+            string code = json["code"].ToString();
+            arr ??= Array.Empty<JsonObject>();
+            if (arr.Any(b => b["code"].AsString() == code)) return arr;
+            return arr.Append(new JsonObject(json)).ToArray();
+        }
+
+        static string ApplyTuning(EntityProperties type, TuningGroup g)
+        {
+            var parts = new List<string>();
+            var sc = type.Server?.SpawnConditions;
+            if (sc != null)
+            {
+                if (!g.Spawn)
+                {
+                    if (sc.Runtime != null) sc.Runtime.Chance = 0;
+                    if (sc.Worldgen != null) sc.Worldgen.TriesPerChunk = NatFloat.Zero;
+                    parts.Add("spawn off");
+                }
+                else if (g.SpawnChanceMultiplier != 1 || g.MaxQuantityMultiplier != 1)
+                {
+                    if (sc.Runtime != null)
+                    {
+                        sc.Runtime.Chance *= g.SpawnChanceMultiplier;
+                        sc.Runtime.MaxQuantity = Math.Max(0, (int)Math.Round(sc.Runtime.MaxQuantity * g.MaxQuantityMultiplier));
+                    }
+                    if (sc.Worldgen?.TriesPerChunk != null)
+                    {
+                        var t = sc.Worldgen.TriesPerChunk;
+                        sc.Worldgen.TriesPerChunk = NatFloat.create(t.dist, (float)(t.avg * g.SpawnChanceMultiplier), (float)(t.var * g.SpawnChanceMultiplier));
+                    }
+                    parts.Add($"spawn x{g.SpawnChanceMultiplier}/qty x{g.MaxQuantityMultiplier}");
+                }
+            }
+
+            if (g.HealthMultiplier != 1 && type.Server?.BehaviorsAsJsonObj != null)
+            {
+                var arr = type.Server.BehaviorsAsJsonObj;
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    if (arr[i]["code"].AsString() != "health") continue;
+                    var tok = arr[i].Token.DeepClone() as JObject;
+                    if (tok == null) continue;
+                    foreach (var key in new[] { "maxhealth", "currenthealth", "maxHealth", "currentHealth" })
+                        if (tok[key] != null && tok[key].Type is JTokenType.Float or JTokenType.Integer) tok[key] = tok[key].Value<double>() * g.HealthMultiplier;
+                    foreach (var key in new[] { "maxhealthByType", "currenthealthByType", "maxHealthByType", "currentHealthByType" })
+                        if (tok[key] is JObject byType)
+                            foreach (var p in byType.Properties().ToList())
+                                if (p.Value.Type is JTokenType.Float or JTokenType.Integer) byType[p.Name] = p.Value.Value<double>() * g.HealthMultiplier;
+                    arr[i] = new JsonObject(tok);
+                    parts.Add($"health x{g.HealthMultiplier}");
+                }
+            }
+
+            if (g.DropQuantityMultiplier != 1 && type.Drops != null)
+            {
+                foreach (var d in type.Drops)
+                {
+                    if (d?.Quantity == null) continue;
+                    d.Quantity = NatFloat.create(d.Quantity.dist, (float)(d.Quantity.avg * g.DropQuantityMultiplier), (float)(d.Quantity.var * g.DropQuantityMultiplier));
+                }
+                parts.Add($"drops x{g.DropQuantityMultiplier}");
+            }
+            return parts.Count == 0 ? null : string.Join(" ", parts);
+        }
+
+        // ---------------- commands ----------------
+        void RegisterCommands(ICoreServerAPI api)
+        {
+            var parsers = api.ChatCommands.Parsers;
+            api.ChatCommands.Create("wyrmbond")
+                .WithDescription("Wyrmbond: dragons, lairs and ork warbands for Fantasy Creatures")
+                .RequiresPrivilege(Privilege.chat)
+                .BeginSubCommand("scan")
+                    .WithDescription("List Fantasy Creatures entity types and what Wyrmbond added to each (admin)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .HandleWith(_ => Scan(api))
+                .EndSubCommand()
+                .BeginSubCommand("lairs")
+                    .WithDescription("List dragon lairs (admin)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .HandleWith(_ => TextCommandResult.Success(Lairs.Lairs.Count == 0 ? "No lairs." :
+                        string.Join("\n", Lairs.Lairs.Select(l => $"{l.DragonCode} #{l.EntityId} at {l.X:0} {l.Y:0} {l.Z:0}"))))
+                .EndSubCommand()
+                .BeginSubCommand("bands")
+                    .WithDescription("Show tracked orks/goblins and current warbands (admin)")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .HandleWith(_ => TextCommandResult.Success($"Tracking {Warbands.TrackedCount} orks/goblins. Bands: " +
+                        string.Join("; ", Warbands.Bands.Where(b => b.Members.Count > 1).Select(b => $"{b.Members.Count} near {b.Leader.X:0} {b.Leader.Z:0}"))))
+                .EndSubCommand()
+                .BeginSubCommand("dragons")
+                    .WithDescription("List your bonded dragons that are loaded")
+                    .HandleWith(args => MyDragons(api, args))
+                .EndSubCommand()
+                .BeginSubCommand("seat")
+                    .WithDescription("Adjust where you sit on the bonded dragon you're riding or looking at: up, forward, side (blocks)")
+                    .WithArgs(parsers.Double("up"), parsers.Double("forward"), parsers.OptionalDouble("side", 0))
+                    .HandleWith(args => Seat(args))
+                .EndSubCommand();
+        }
+
+        TextCommandResult Scan(ICoreServerAPI api)
+        {
+            var sb = new StringBuilder();
+            var fcTypes = api.World.EntityTypes.Where(t => t.Code.Domain == "fantasycreatures").Select(t => t.Code.ToString()).OrderBy(s => s).ToList();
+            sb.AppendLine($"Fantasy Creatures entity types ({fcTypes.Count}): " + string.Join(", ", fcTypes));
+            sb.AppendLine("Wyrmbond added:");
+            foreach (var line in injectionReport) sb.AppendLine("  " + line);
+            if (injectionReport.Count == 0) sb.AppendLine("  nothing. Check the code globs in ModConfig/wyrmbond.json against the list above.");
+            return TextCommandResult.Success(sb.ToString());
+        }
+
+        TextCommandResult MyDragons(ICoreServerAPI api, TextCommandCallingArgs args)
+        {
+            var uid = args.Caller.Player?.PlayerUID;
+            if (uid == null) return TextCommandResult.Error("Players only.");
+            var mine = api.World.LoadedEntities.Values
+                .Where(e => e.WatchedAttributes.GetString("wyrmbondOwnerUid") == uid && e.Alive)
+                .Select(e => $"{e.GetName()} at {e.Pos.X:0} {e.Pos.Y:0} {e.Pos.Z:0}").ToList();
+            return TextCommandResult.Success(mine.Count == 0 ? "No bonded dragons loaded near the world's players." : string.Join("\n", mine));
+        }
+
+        TextCommandResult Seat(TextCommandCallingArgs args)
+        {
+            var plr = args.Caller.Player as IServerPlayer;
+            if (plr == null) return TextCommandResult.Error("Players only.");
+            var e = plr.Entity.MountedOn?.Entity ?? plr.CurrentEntitySelection?.Entity;
+            var m = e?.GetBehavior<EntityBehaviorWyrmMount>();
+            if (m == null) return TextCommandResult.Error("Ride or look at your bonded dragon first.");
+            if (!m.IsOwner(plr)) return TextCommandResult.Error("That dragon isn't bonded to you.");
+            double up = (double)args[0], fwd = (double)args[1], side = (double)args[2];
+            if (Math.Abs(up) > 8 || Math.Abs(fwd) > 8 || Math.Abs(side) > 8) return TextCommandResult.Error("Keep values within 8 blocks.");
+            m.SetSeat(up, fwd, side);
+            return TextCommandResult.Success($"Seat set to up {up}, forward {fwd}, side {side}.");
+        }
+    }
+
+    [ProtoBuf.ProtoContract(ImplicitFields = ProtoBuf.ImplicitFields.AllPublic)]
+    public class ConfigPacket
+    {
+        public string Json;
+    }
+
+    /// <summary>Server-side on players: remembers who last hurt them, so a wing-oath dragon knows whom to fight.</summary>
+    public class EntityBehaviorAttackerMemory : EntityBehavior
+    {
+        public const string Code = "wyrmbond.attackermemory";
+        public EntityBehaviorAttackerMemory(Entity entity) : base(entity) { }
+
+        public override void OnEntityReceiveDamage(DamageSource damageSource, ref float damage)
+        {
+            var src = damageSource.GetCauseEntity();
+            if (src == null || src == entity) return;
+            entity.Attributes.SetLong("wyrmbondLastAttacker", src.EntityId);
+            entity.Attributes.SetLong("wyrmbondLastAttackedAt", entity.World.ElapsedMilliseconds);
+        }
+
+        public override string PropertyName() => Code;
+    }
+}

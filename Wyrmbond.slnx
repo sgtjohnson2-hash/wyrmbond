@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Wyrmbond.Core/Wyrmbond.Core.csproj" />
+  <Project Path="src/Wyrmbond.Mod/Wyrmbond.Mod.csproj" />
+  <Project Path="tests/Wyrmbond.Tests/Wyrmbond.Tests.csproj" />
+</Solution>

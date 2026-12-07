@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Engine-free rules (taming, flight, warbands, bargaining). No game references, so it can be unit tested. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Wyrmbond.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

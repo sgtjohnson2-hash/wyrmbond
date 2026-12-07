@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Wyrmbond, an add-on for Fantasy Creatures Reborn (Vintage Story 1.22.x). Compiles Wyrmbond.Core into the same DLL.
+    Set VINTAGE_STORY to your game folder (the one with VintagestoryAPI.dll).
+    Build: dotnet build -c Release  ->  bin/Release/Mods/wyrmbond/ and dist/wyrmbond_<version>.zip
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Wyrmbond</AssemblyName>
+    <RootNamespace>Wyrmbond.Mod</RootNamespace>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\$(Configuration)\Mods\wyrmbond</OutputPath>
+    <ModVersion>0.1.0</ModVersion>
+    <VINTAGE_STORY Condition="'$(VINTAGE_STORY)' == ''">/opt/vsref</VINTAGE_STORY>
+    <VsLibDir Condition="Exists('$(VINTAGE_STORY)/Lib/Newtonsoft.Json.dll')">$(VINTAGE_STORY)/Lib</VsLibDir>
+    <VsLibDir Condition="'$(VsLibDir)' == ''">$(VINTAGE_STORY)</VsLibDir>
+    <VsModDir Condition="Exists('$(VINTAGE_STORY)/Mods/VSSurvivalMod.dll')">$(VINTAGE_STORY)/Mods</VsModDir>
+    <VsModDir Condition="'$(VsModDir)' == ''">$(VINTAGE_STORY)</VsModDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Wyrmbond.Core/**/*.cs" Exclude="../Wyrmbond.Core/obj/**;../Wyrmbond.Core/bin/**" LinkBase="Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="assets/**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="VintagestoryAPI"><HintPath>$(VINTAGE_STORY)/VintagestoryAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VSSurvivalMod"><HintPath>$(VsModDir)/VSSurvivalMod.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VSEssentials"><HintPath>$(VsModDir)/VSEssentials.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(VsLibDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="protobuf-net"><HintPath>$(VsLibDir)/protobuf-net.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="ZipMod" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Delete Files="$(OutputPath)Wyrmbond.deps.json" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)/../../dist" />
+    <ZipDirectory SourceDirectory="$(OutputPath)" DestinationFile="$(MSBuildProjectDirectory)/../../dist/wyrmbond_$(ModVersion).zip" Overwrite="true" />
+  </Target>
+</Project>
