@@ -41,7 +41,7 @@ namespace Wyrmbond.Mod.Systems
 
         void Track(Entity e)
         {
-            if (!cfg().EnableWarbands || tracked.Count >= cfg().MaxTrackedFighters) return;
+            if (!cfg().EnableWarbands || (cfg().MaxTrackedFighters > 0 && tracked.Count >= cfg().MaxTrackedFighters)) return;
             if (IsOrk(e) || IsGoblin(e)) tracked.Add(e.EntityId);
         }
 
@@ -64,6 +64,9 @@ namespace Wyrmbond.Mod.Systems
         {
             var c = cfg();
             if (!c.EnableWarbands || tracked.Count == 0) { lastBands = new(); return; }
+            // Under heavy load, skip some director ticks; the creatures' own AI keeps running.
+            var gov = WyrmbondSystem.Instance?.Governor;
+            if (gov != null && gov.Factor < 0.3 && sapi.World.Rand.NextDouble() > gov.Factor * 3) return;
 
             var fighters = new List<Fighter>();
             var entities = new Dictionary<long, Entity>();

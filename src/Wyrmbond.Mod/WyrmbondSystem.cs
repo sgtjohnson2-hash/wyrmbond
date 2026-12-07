@@ -30,6 +30,7 @@ namespace Wyrmbond.Mod
         public LairSystem Lairs;
         public WarbandDirector Warbands;
         public OrkClanSystem Clans;
+        public LoadGovernor Governor;
         readonly List<string> injectionReport = new();
 
         public override double ExecuteOrder() => 0.3;
@@ -62,6 +63,7 @@ namespace Wyrmbond.Mod
         {
             sapi = api;
             LoadConfig(api);
+            Governor = new LoadGovernor(api);
             Lairs = new LairSystem(api, () => Config);
             Warbands = new WarbandDirector(api, () => Config);
             // Always constructed so saved clans survive; it does nothing while EnableOrkClans is false.
@@ -282,7 +284,7 @@ namespace Wyrmbond.Mod
                 .BeginSubCommand("clans")
                     .WithDescription("List ork clans (admin)")
                     .RequiresPrivilege(Privilege.controlserver)
-                    .HandleWith(_ => TextCommandResult.Success(Clans.Describe()))
+                    .HandleWith(_ => TextCommandResult.Success($"Load headroom {Governor.Factor:0.00} ({(Governor.Shared ? "shared holyorder governor" : "local measurement")})\n" + Clans.Describe()))
                 .EndSubCommand()
                 .BeginSubCommand("foundclan")
                     .WithDescription("Make the wild orks within 32 blocks of you found a clan (admin, for testing)")

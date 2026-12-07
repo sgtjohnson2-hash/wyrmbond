@@ -4,7 +4,7 @@ An add-on for **Fantasy Creatures Reborn** (Vintage Story 1.22.x). It adds tamea
 
 **It contains none of Fantasy Creatures' files.** Fantasy Creatures has no license, so its models, textures and JSON can't be copied or redistributed. Wyrmbond ships only its own code. When the game loads, it adds its own behaviors to Fantasy Creatures' entity types, which are matched by code globs in the config. Fantasy Creatures Reborn must be installed. Without it, Wyrmbond logs a warning and does nothing.
 
-Status: **0.2.0, compiles and 43 unit tests pass, not yet tested in a live game.**
+Status: **0.2.1, compiles and 45 unit tests pass, not yet tested in a live game.**
 
 ## What it does
 
@@ -50,19 +50,24 @@ All of this only moves and retargets. It never changes health, damage, items or 
 
 ### Ork clans (stage 1 of 3) — `EnableOrkClans`, on by default
 Wild Fantasy Creatures orks turn into a faction that grows on its own. **One switch turns all of it off**, for example when McFizz's orc mod arrives.
-- **Founding:** a band of 4 or more wild orks with no clan within 250 blocks founds a clan, up to 6 clans. The clan starts with no items and no food. It settles in the densest ruin it can find within 48 blocks (old cobble, brick or aged blocks), or where it stands if there's none. The founders are orks already in the world. No orks are spawned to start a clan.
+- **Founding:** a band of 4 or more wild orks with no clan within 250 blocks founds a clan. There's no limit on the number of clans. The clan starts with no items and no food. It settles in the densest ruin it can find within 48 blocks (old cobble, brick or aged blocks), or where it stands if there's none. The founders are orks already in the world. No orks are spawned to start a clan.
 - **Real work, bare hands:**
   - Orks fell natural logs (8 s each) and carry them home.
   - They raise a **war totem**, a **ring palisade** with two gates, **log huts** (one per ten members) and **boundary totems** at the edge of their land.
   - They **hunt** animals and **butcher** the carcasses: they get the carcass's normal drops, keep the meat and leave hide and bones on the ground. They also **forage** ripe berry bushes.
   - Food carried back to the totem is eaten into the clan's stores.
-- **Large families, no population cap:** each child costs 600 satiety of food the clan really gathered. Up to 3 children are born a day, and each mother rests 3 days between births. Children grow up in 6 days and don't fight. Every member eats 25 satiety a day. When food runs out, members starve.
-- **Massive numbers on a weak CPU:** at most 30 bodies per clan and 120 in the world. Members born beyond that live **off-screen** in the camp. They're real, they eat, and they count in war, and they step out when a body is free. Only 16 members per clan get new work per second. Ork block changes are capped at 4 per second across the server.
-- **Territory:** radius 32 + 8×√population, up to 160. Survival players, Holy Order men (`holyorder:*`) and orks of rival clans inside it get attacked.
+- **Large families, no population cap:** each child costs 600 satiety of food the clan really gathered. There's no daily birth limit: each mother rests 3 days between births, and food is the only brake. Children grow up in 6 days and don't fight. Every member eats 25 satiety a day. When food runs out, members starve.
+- **No caps; a load governor instead:**
+  - Wyrmbond reads server headroom from the shared governor holyorder publishes. Without holyorder, it measures tick lag itself.
+  - With headroom, every member near a player gets a body.
+  - Under load, orks no player can see (more than 128 blocks away) fold back into their camp as **off-screen** members. They're still real: they eat, breed and fight in raids.
+  - Work handed out per tick and block changes per second (8/s on an idle server) shrink as headroom drops. No new bodies appear while the server is struggling.
+  - Hard limits still exist in the config (`BodiedCapPerClan`, `BodiedCapGlobal`, `MaxClans`, `TerritoryMax`, `MaxLairs`) but are all 0, meaning off.
+- **Territory:** radius 32 + 8×√population, with no limit. Survival players, Holy Order men (`holyorder:*`) and orks of rival clans inside it get attacked. **Players standing in Holy Order land are left alone**, read from holyorder 0.7's `holyorder.territories`, except during an ork raid there.
 - **They love war:**
   - Bloodlust rises 20 a day and drops when they fight.
-  - At 100 they raid the nearest rival clan within 700 blocks, or their sworn enemy, with 60% of their adults.
-  - If no other clan is left and they number 16 or more, the clan **splits** and the two halves go to war.
+  - At 100 they raid with 60% of their adults. The target is Holy Order land if it's nearer than any rival clan, otherwise the nearest rival clan within 700 blocks, or their sworn enemy.
+  - With no Order land and no rival in reach, a clan of 16 or more **splits** and the two halves go to war.
   - Raids between two camps nobody is near are settled by numbers, and only off-screen members can die that way. Raiders from an unloaded camp walk in off-screen and appear at the edge of the target's land.
 - Commands: `/wyrmbond clans`, `/wyrmbond foundclan` (test: the wild orks near you found a clan), `/wyrmbond disband <id>`.
 - **Coming next:** stage 2 adds mines that strip the land, collared captives (players too, held in a pen) and the ownership switch. Stage 3 adds forges with real smelting.

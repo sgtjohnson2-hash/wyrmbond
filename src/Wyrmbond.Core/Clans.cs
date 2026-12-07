@@ -9,7 +9,8 @@ namespace Wyrmbond.Core
         // Founding
         /// <summary>A wild ork band at least this big, with no clan near, settles and founds a clan.</summary>
         public int FoundingMinBand = 4;
-        public int MaxClans = 6;
+        /// <summary>0 = no limit.</summary>
+        public int MaxClans = 0;
         public double MinClanSpacing = 250;
         /// <summary>How far from the band to look for a ruin to settle in.</summary>
         public int RuinSearchRadius = 48;
@@ -17,23 +18,27 @@ namespace Wyrmbond.Core
         // Population
         /// <summary>Satiety the clan must have eaten (stored) to bear one child.</summary>
         public double BirthCost = 600;
-        public int MaxBirthsPerDay = 3;
+        /// <summary>0 = no limit (mothers and food are the limit).</summary>
+        public int MaxBirthsPerDay = 0;
         /// <summary>In-game days between births for one mother.</summary>
         public double MotherCooldownDays = 3;
         /// <summary>Satiety each member eats per in-game day (bodied or off-screen).</summary>
         public double UpkeepPerMemberPerDay = 25;
         public double GrowUpDays = 6;
         /// <summary>
-        /// CPU budget. Members beyond these caps live off-screen in the camp: born for real, they eat and count for
-        /// war strength, and take a body when one is free. No hard population cap; food is the limit.
+        /// Optional hard limits on bodies (0 = none, the default). Normally the load governor decides: orks get bodies
+        /// near players while the server has headroom, and far-off ones fold back into the camp's off-screen count under load.
         /// </summary>
-        public int BodiedCapPerClan = 30;
-        public int BodiedCapGlobal = 120;
+        public int BodiedCapPerClan = 0;
+        public int BodiedCapGlobal = 0;
+        /// <summary>Orks farther than this from every player are first to fold off-screen under load.</summary>
+        public double LodDistance = 128;
 
         // Territory
         public double TerritoryBase = 32;
         public double TerritoryPerSqrtMember = 8;
-        public double TerritoryMax = 160;
+        /// <summary>0 = no limit.</summary>
+        public double TerritoryMax = 0;
 
         // War
         /// <summary>Bloodlust gained per in-game day without a fight. At 100 the clan goes raiding.</summary>
@@ -69,7 +74,9 @@ namespace Wyrmbond.Core
         public int ParentClan;          // clan it split from, 0 if founded
         public int AtWarWith;           // clan id, 0 if none
         public double RaidUntilHours = -1;
+        /// <summary>Clan id being raided, -1 for a raid on Holy Order land (at RaidX/RaidZ), 0 for none.</summary>
         public int RaidTargetClan;
+        public double RaidX, RaidZ;
         public double LastBattleDays;
         public int Born, Died;
         public Dictionary<long, double> MotherLastBirth = new Dictionary<long, double>();
@@ -86,7 +93,9 @@ namespace Wyrmbond.Core
     public static class ClanRules
     {
         public static double TerritoryRadius(ClanState c, ClanSettings s) =>
-            Math.Min(s.TerritoryMax, s.TerritoryBase + s.TerritoryPerSqrtMember * Math.Sqrt(Math.Max(0, c.Population)));
+            Cap(s.TerritoryBase + s.TerritoryPerSqrtMember * Math.Sqrt(Math.Max(0, c.Population)), s.TerritoryMax);
+
+        static double Cap(double v, double max) => max > 0 ? Math.Min(v, max) : v;
 
         public static bool InTerritory(ClanState c, double x, double z, ClanSettings s)
         {
@@ -98,7 +107,7 @@ namespace Wyrmbond.Core
         {
             if (bandSize < s.FoundingMinBand) return false;
             var list = clans.ToList();
-            if (list.Count >= s.MaxClans) return false;
+            if (s.MaxClans > 0 && list.Count >= s.MaxClans) return false;
             return list.All(c => (c.X - x) * (c.X - x) + (c.Z - z) * (c.Z - z) >= s.MinClanSpacing * s.MinClanSpacing);
         }
 
@@ -130,7 +139,7 @@ namespace Wyrmbond.Core
             // Off-screen mothers: assume half the off-screen adults, each able to bear every cooldown period.
             int offMothers = offScreenAdults / 2;
             double offReady = c.MotherLastBirth.TryGetValue(0, out var lastOff) ? nowDays - lastOff : double.MaxValue;
-            while (births.Count < s.MaxBirthsPerDay && c.Food >= s.BirthCost)
+            while ((s.MaxBirthsPerDay <= 0 || births.Count < s.MaxBirthsPerDay) && c.Food >= s.BirthCost)
             {
                 if (candidates.Count > 0)
                 {

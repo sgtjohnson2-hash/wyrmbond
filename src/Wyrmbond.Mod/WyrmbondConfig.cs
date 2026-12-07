@@ -51,8 +51,8 @@ namespace Wyrmbond.Mod
 
         // ---- Lairs ----
         public bool EnableLairs = true;
-        /// <summary>Most lairs in the world at once. Each lair keeps one dragon from despawning.</summary>
-        public int MaxLairs = 6;
+        /// <summary>Most lairs in the world at once, 0 = no limit. Each lair keeps one dragon from despawning.</summary>
+        public int MaxLairs = 0;
         public double MinLairSpacing = 400;
         /// <summary>A lair dragon that strays farther than this from its lair, and isn't fighting, walks home.</summary>
         public double LairLeash = 40;
@@ -62,8 +62,8 @@ namespace Wyrmbond.Mod
         public bool EnableWarbands = true;
         public WarbandSettings Warband = new();
         public double WarbandTickSeconds = 1.5;
-        /// <summary>Stop managing bands beyond this many tracked orks/goblins (server load guard).</summary>
-        public int MaxTrackedFighters = 300;
+        /// <summary>Stop managing bands beyond this many tracked orks/goblins, 0 = no limit (the load governor slows the director instead).</summary>
+        public int MaxTrackedFighters = 0;
         public double RallySpeed = 0.03;
         public double RoutSpeed = 0.045;
 
@@ -83,11 +83,11 @@ namespace Wyrmbond.Mod
         /// <summary>Logs orks will fell. Only natural (grown) logs, so they don't tear down their own camp.</summary>
         public List<string> ChoppableLogs = new() { "game:log-grown-*", "game:logsection-grown-*" };
         public List<string> RuinBlocks = new(RuinRules.DefaultRuinBlocks);
-        /// <summary>Server-wide limit on block breaks/places by orks, per second.</summary>
-        public double OrkBlockChangesPerSecond = 4;
+        /// <summary>Ork block breaks/places per second on an idle server; scaled down by the load governor.</summary>
+        public double OrkBlockChangesPerSecond = 8;
         public double ClanTickSeconds = 1.0;
-        /// <summary>Members given new work per clan tick (round-robin), the main CPU knob.</summary>
-        public int ClanMembersPerTick = 16;
+        /// <summary>Members given new work per clan tick on an idle server (round-robin); scaled by the load governor.</summary>
+        public int ClanMembersPerTick = 24;
         public float WorkSpeed = 0.03f;
         public float RaidSpeed = 0.04f;
 

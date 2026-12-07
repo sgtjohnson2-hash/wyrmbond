@@ -13,7 +13,9 @@ public class ClanTests
         var small = new ClanState { OffScreen = 4 };
         var big = new ClanState { OffScreen = 100 };
         Assert.True(ClanRules.TerritoryRadius(big, s) > ClanRules.TerritoryRadius(small, s));
-        Assert.True(ClanRules.TerritoryRadius(new ClanState { OffScreen = 100000 }, s) <= s.TerritoryMax);
+        Assert.True(ClanRules.TerritoryRadius(new ClanState { OffScreen = 100000 }, s) > 1000); // no limit by default
+        var capped = new ClanSettings { TerritoryMax = 160 };
+        Assert.True(ClanRules.TerritoryRadius(new ClanState { OffScreen = 100000 }, capped) <= 160);
     }
 
     [Fact]
@@ -34,6 +36,21 @@ public class ClanTests
         Assert.Equal(s.BirthCost * 8, c.Food, 3);
         Assert.Empty(ClanRules.Births(c, new List<long> { 1, 2 }, 1, 0, 11, s));
         Assert.Equal(2, ClanRules.Births(c, new List<long> { 1, 2 }, 1, 0, 10 + s.MotherCooldownDays, s).Count);
+    }
+
+    [Fact]
+    public void NoBirthCapByDefault()
+    {
+        var c = new ClanState { Food = s.BirthCost * 100 };
+        var mothers = Enumerable.Range(1, 20).Select(i => (long)i).ToList();
+        Assert.Equal(20, ClanRules.Births(c, mothers, 1, 0, 0, s).Count);
+    }
+
+    [Fact]
+    public void NoClanLimitByDefault()
+    {
+        var clans = Enumerable.Range(0, 50).Select(i => new ClanState { X = i * 1000 }).ToList();
+        Assert.True(ClanRules.CanFound(-5000, 0, clans, 6, s));
     }
 
     [Fact]

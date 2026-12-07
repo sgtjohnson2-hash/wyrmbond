@@ -61,7 +61,7 @@ namespace Wyrmbond.Core
     {
         public static bool CanClaim(double x, double z, IEnumerable<(double X, double Z)> existing, int existingCount, int maxLairs, double minSpacing)
         {
-            if (existingCount >= maxLairs) return false;
+            if (maxLairs > 0 && existingCount >= maxLairs) return false;
             foreach (var e in existing)
             {
                 double dx = e.X - x, dz = e.Z - z;

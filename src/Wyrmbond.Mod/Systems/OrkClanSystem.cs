@@ -92,7 +92,10 @@ namespace Wyrmbond.Mod.Systems
         void Tick(float dt)
         {
             if (!Cfg.EnableOrkClans) return;
-            blockTokens = Math.Min(Cfg.OrkBlockChangesPerSecond * 2, blockTokens + dt * Cfg.OrkBlockChangesPerSecond);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double rate = Cfg.OrkBlockChangesPerSecond * Factor;
+            blockTokens = Math.Min(Math.Max(1, rate * 2), blockTokens + dt * rate);
+            FoldFarBodies();
 
             if (NowMs - lastFoundingCheckMs > 20000)
             {
@@ -112,6 +115,7 @@ namespace Wyrmbond.Mod.Systems
                 ClanTick(clan);
             }
             Clans.RemoveAll(c => c.Population <= 0 && NowDays - c.FoundedDays > 0.5);
+            Gov?.Spent(sw.Elapsed.TotalMilliseconds);
         }
 
         bool CampLoaded(ClanState c) => sapi.WorldManager.GetChunk(new BlockPos((int)c.X, (int)c.Y, (int)c.Z, c.Dimension)) != null;
@@ -128,6 +132,56 @@ namespace Wyrmbond.Mod.Systems
         }
 
         int BodiedGlobal => Clans.Sum(c => c.Bodied.Count);
+        LoadGovernor Gov => WyrmbondSystem.Instance?.Governor;
+        double Factor => Gov?.Factor ?? 1;
+
+        /// <summary>
+        /// May this clan put another body into the world now? No fixed cap unless the admin set one: the server must have
+        /// headroom, and a player must be near enough to see it (bodies far from everyone are wasted CPU).
+        /// </summary>
+        bool BodyRoom(ClanState clan)
+        {
+            if (S.BodiedCapPerClan > 0 && clan.Bodied.Count >= S.BodiedCapPerClan) return false;
+            if (S.BodiedCapGlobal > 0 && BodiedGlobal >= S.BodiedCapGlobal) return false;
+            if (Factor < 0.6) return false;
+            return CampLoaded(clan) && PlayerNear(clan.X, clan.Y, clan.Z, S.LodDistance);
+        }
+
+        bool PlayerNear(double x, double y, double z, double range)
+        {
+            foreach (var p in sapi.World.AllOnlinePlayers)
+            {
+                var e = p.Entity;
+                if (e == null) continue;
+                double dx = e.Pos.X - x, dz = e.Pos.Z - z;
+                if (dx * dx + dz * dz <= range * range) return true;
+            }
+            return false;
+        }
+
+        double lastFoldMs;
+
+        /// <summary>Level of detail: under load, orks no player can see go back into the camp as off-screen members.</summary>
+        void FoldFarBodies()
+        {
+            if (Factor >= 0.4 || NowMs - lastFoldMs < 5000) return;
+            lastFoldMs = NowMs;
+            int budget = Math.Max(4, (int)((0.4 - Factor) * 60));
+            foreach (var clan in Clans)
+            {
+                foreach (var e in LoadedMembers(clan))
+                {
+                    if (budget <= 0) return;
+                    var m = e.GetBehavior<EntityBehaviorClansman>();
+                    if (m == null || m.Job == ClanJob.Raid || m.Carried != null || TaskTargets.InCombat(e)) continue;
+                    if (PlayerNear(e.Pos.X, e.Pos.Y, e.Pos.Z, S.LodDistance)) continue;
+                    clan.Bodied.Remove(e.EntityId);
+                    clan.OffScreen++;
+                    sapi.World.DespawnEntity(e, new EntityDespawnData { Reason = EnumDespawnReason.Removed });
+                    budget--;
+                }
+            }
+        }
 
         void ClanTick(ClanState clan)
         {
@@ -136,7 +190,7 @@ namespace Wyrmbond.Mod.Systems
             var rt = Rt(clan);
 
             // A body is free and the camp is loaded: an off-screen member steps out.
-            if (clan.OffScreen > 0 && clan.Bodied.Count < S.BodiedCapPerClan && BodiedGlobal < S.BodiedCapGlobal && CampLoaded(clan))
+            if (clan.OffScreen > 0 && BodyRoom(clan))
             {
                 if (SpawnMember(clan, new Vec3d(clan.X + rng.Next(-3, 4), clan.Y + 0.5, clan.Z + rng.Next(-3, 4)), adult: true, sourceMother: null) != null)
                     clan.OffScreen--;
@@ -147,7 +201,7 @@ namespace Wyrmbond.Mod.Systems
             ScanStep(clan, rt);
 
             // Hand out work, a few members per tick.
-            int n = Math.Min(Cfg.ClanMembersPerTick, members.Count);
+            int n = Math.Min(Math.Max(2, (int)(Cfg.ClanMembersPerTick * Factor)), members.Count);
             for (int i = 0; i < n; i++)
             {
                 rt.RoundRobin = (rt.RoundRobin + 1) % Math.Max(1, members.Count);
@@ -160,7 +214,8 @@ namespace Wyrmbond.Mod.Systems
         // ======================= founding =======================
         void TryFoundFromWild()
         {
-            if (Clans.Count >= S.MaxClans) return;
+            if (S.MaxClans > 0 && Clans.Count >= S.MaxClans) return;
+            if (Factor < 0.5) return;
             var wild = sapi.World.LoadedEntities.Values
                 .Where(e => e.Alive && !IsClansman(e) && Glob.MatchAny(Cfg.ClanOrkCodes, e.Code.ToString()))
                 .ToList();
@@ -281,13 +336,25 @@ namespace Wyrmbond.Mod.Systems
             foreach (var mother in born)
             {
                 var mEnt = mother != 0 ? sapi.World.GetEntityById(mother) : null;
-                bool room = clan.Bodied.Count < S.BodiedCapPerClan && BodiedGlobal < S.BodiedCapGlobal && CampLoaded(clan);
+                bool room = BodyRoom(clan);
                 if (room && mEnt != null && SpawnMember(clan, mEnt.Pos.XYZ, adult: false, sourceMother: mEnt) != null) continue;
                 clan.OffScreen++;
             }
 
             ClanRules.Bloodlust(clan, days, S);
-            switch (ClanRules.DecideWar(clan, Clans, S, out var target))
+            var intent = ClanRules.DecideWar(clan, Clans, S, out var target);
+            if (intent != ClanIntent.Settle && clan.RaidTargetClan == 0)
+            {
+                // Orks would rather fight outsiders than kin: Holy Order land in reach beats splitting, and beats a farther rival.
+                var realm = NearestOrderRealm(clan);
+                if (realm != null)
+                {
+                    double realmD = Math.Sqrt((realm[0] - clan.X) * (realm[0] - clan.X) + (realm[1] - clan.Z) * (realm[1] - clan.Z));
+                    double rivalD = target == null ? double.MaxValue : Math.Sqrt((target.X - clan.X) * (target.X - clan.X) + (target.Z - clan.Z) * (target.Z - clan.Z));
+                    if (intent == ClanIntent.Split || realmD < rivalD) { StartOrderRaid(clan, realm); return; }
+                }
+            }
+            switch (intent)
             {
                 case ClanIntent.Raid: StartRaid(clan, target); break;
                 case ClanIntent.Split: Split(clan); break;
@@ -324,7 +391,7 @@ namespace Wyrmbond.Mod.Systems
                 // Their warriors walked here off-screen: they appear at the edge of the enemy's land.
                 double ang = Math.Atan2(clan.Z - target.Z, clan.X - target.X);
                 double r = ClanRules.TerritoryRadius(target, S) + 8;
-                while (party.Count < want && clan.OffScreen > 0 && clan.Bodied.Count < S.BodiedCapPerClan && BodiedGlobal < S.BodiedCapGlobal)
+                while (party.Count < want && clan.OffScreen > 0 && (S.BodiedCapPerClan <= 0 || clan.Bodied.Count < S.BodiedCapPerClan) && Factor >= 0.6)
                 {
                     var at = new Vec3d(target.X + Math.Cos(ang) * r + rng.Next(-4, 5), target.Y, target.Z + Math.Sin(ang) * r + rng.Next(-4, 5));
                     int h = sapi.World.BlockAccessor.GetRainMapHeightAt((int)at.X, (int)at.Z);
@@ -346,8 +413,9 @@ namespace Wyrmbond.Mod.Systems
         {
             if (clan.RaidTargetClan == 0) return;
             var party = members.Where(e => e.GetBehavior<EntityBehaviorClansman>()?.Job == ClanJob.Raid).ToList();
-            var target = Get(clan.RaidTargetClan);
-            if (NowHours > clan.RaidUntilHours || party.Count == 0 || target == null || target.Population == 0)
+            var target = clan.RaidTargetClan > 0 ? Get(clan.RaidTargetClan) : null;
+            bool targetGone = clan.RaidTargetClan > 0 && (target == null || target.Population == 0);
+            if (NowHours > clan.RaidUntilHours || party.Count == 0 || targetGone)
             {
                 clan.RaidTargetClan = 0;
                 ClanRules.Fought(clan, NowDays, S);
@@ -395,6 +463,54 @@ namespace Wyrmbond.Mod.Systems
             sapi.Logger.Notification("[wyrmbond] With no one else to fight, clan {0} split: {1} broke away with {2} orks and they are at war", clan.Name, newClan.Name, newClan.Population);
         }
 
+        // ======================= Holy Order land =======================
+        /// <summary>Holy Order realms as published by holyorder 0.7+: {x, z, radius, dimension}. Empty if holyorder isn't installed.</summary>
+        List<double[]> OrderRealms()
+        {
+            if (sapi.ObjectCache.TryGetValue("holyorder.territories", out var o) && o is List<double[]> list) return list;
+            return new List<double[]>();
+        }
+
+        public bool InOrderLand(double x, double z, int dim)
+        {
+            foreach (var r in OrderRealms())
+            {
+                if (r.Length < 3) continue;
+                if (r.Length >= 4 && (int)r[3] != dim) continue;
+                if ((r[0] - x) * (r[0] - x) + (r[1] - z) * (r[1] - z) <= r[2] * r[2]) return true;
+            }
+            return false;
+        }
+
+        double[] NearestOrderRealm(ClanState c)
+        {
+            double[] best = null; double bd = double.MaxValue;
+            foreach (var r in OrderRealms())
+            {
+                if (r.Length < 3 || (r.Length >= 4 && (int)r[3] != c.Dimension)) continue;
+                double d = Math.Sqrt((r[0] - c.X) * (r[0] - c.X) + (r[1] - c.Z) * (r[1] - c.Z)) - r[2];
+                if (d < bd) { bd = d; best = r; }
+            }
+            return best != null && bd <= S.RaidRange ? best : null;
+        }
+
+        void StartOrderRaid(ClanState clan, double[] realm)
+        {
+            if (!CampLoaded(clan)) return;
+            var members = LoadedMembers(clan).Where(e => !(e.GetBehavior<EntityBehaviorClansman>()?.IsYoung(NowDays, S.GrowUpDays) ?? true)).ToList();
+            int want = ClanRules.RaidPartySize(members.Count, S);
+            if (want == 0) return;
+            // March on the edge of their land nearest to us.
+            double ang = Math.Atan2(clan.Z - realm[1], clan.X - realm[0]);
+            double edge = Math.Max(0, realm[2] - 12);
+            clan.RaidX = realm[0] + Math.Cos(ang) * edge;
+            clan.RaidZ = realm[1] + Math.Sin(ang) * edge;
+            clan.RaidTargetClan = -1;
+            clan.RaidUntilHours = NowHours + S.RaidHours;
+            foreach (var e in members.Take(want)) e.GetBehavior<EntityBehaviorClansman>()?.Assign(ClanJob.Raid, targetId: -1);
+            sapi.Logger.Notification("[wyrmbond] {0} sends {1} warriors to raid Holy Order land near {2:0} {3:0}", clan.Name, want, clan.RaidX, clan.RaidZ);
+        }
+
         // ======================= defense =======================
         void DefendLand(ClanState clan, ClanRuntime rt, List<Entity> members)
         {
@@ -411,13 +527,18 @@ namespace Wyrmbond.Mod.Systems
             }
         }
 
-        public bool IsEnemyOf(ClanState clan, Entity e)
+        /// <summary>
+        /// Who orks treat as a foe. Players are fair game anywhere except inside Holy Order land (Bill: that's where
+        /// players are safe), unless the orks are raiding there.
+        /// </summary>
+        public bool IsEnemyOf(ClanState clan, Entity e, bool raiding = false)
         {
             if (e == null || !e.Alive) return false;
             if (e is EntityPlayer p)
             {
                 var mode = (p.Player as IServerPlayer)?.WorldData.CurrentGameMode;
-                return mode == EnumGameMode.Survival;
+                if (mode != EnumGameMode.Survival) return false;
+                return raiding || !InOrderLand(p.Pos.X, p.Pos.Z, p.Pos.Dimension);
             }
             int other = e.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             if (other != 0) return other != clan.Id && (other == clan.AtWarWith || clan.Bloodlust >= 60);
@@ -749,9 +870,17 @@ namespace Wyrmbond.Mod.Systems
 
                 case ClanJob.Raid:
                 {
+                    if (m.TargetEntityId == -1)
+                    {
+                        if (clan.RaidTargetClan != -1) { m.Assign(ClanJob.Home); return; }
+                        var orderFoe = sapi.World.GetNearestEntity(e.Pos.XYZ, 20, 8, x => x != e && x.Alive && !IsClansman(x) && IsEnemyOf(clan, x, raiding: true));
+                        if (orderFoe != null) { TaskTargets.Alert(e, orderFoe); return; }
+                        if (!TaskTargets.InCombat(e)) Reach(m, new Vec3d(clan.RaidX, e.Pos.Y, clan.RaidZ), 5, Cfg.RaidSpeed, pathfind: false);
+                        return;
+                    }
                     var target = Get((int)m.TargetEntityId);
                     if (target == null || clan.RaidTargetClan != target.Id) { m.Assign(ClanJob.Home); return; }
-                    var foe = sapi.World.GetNearestEntity(e.Pos.XYZ, 20, 8, x => x != e && (x.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey) == target.Id || (IsEnemyOf(clan, x) && !IsClansman(x))) && x.Alive);
+                    var foe = sapi.World.GetNearestEntity(e.Pos.XYZ, 20, 8, x => x != e && (x.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey) == target.Id || (IsEnemyOf(clan, x, raiding: true) && !IsClansman(x))) && x.Alive);
                     if (foe != null) { TaskTargets.Alert(e, foe); return; }
                     if (!TaskTargets.InCombat(e)) Reach(m, new Vec3d(target.X, target.Y, target.Z), 5, Cfg.RaidSpeed, pathfind: false);
                     return;
@@ -836,7 +965,7 @@ namespace Wyrmbond.Mod.Systems
                 var plan = Rt(c).Plan;
                 sb.AppendLine($"#{c.Id} {c.Name}: {c.Bodied.Count} bodied + {c.OffScreen} off-screen, food {c.Food:0}, bloodlust {c.Bloodlust:0}, born {c.Born}, died {c.Died}, kills {c.Kills}, " +
                     $"land r={ClanRules.TerritoryRadius(c, S):0} at {c.X:0} {c.Y:0} {c.Z:0}" +
-                    (c.AtWarWith != 0 ? $", at war with #{c.AtWarWith}" : "") + (c.RaidTargetClan != 0 ? $", raiding #{c.RaidTargetClan}" : "") +
+                    (c.AtWarWith != 0 ? $", at war with #{c.AtWarWith}" : "") + (c.RaidTargetClan > 0 ? $", raiding #{c.RaidTargetClan}" : c.RaidTargetClan == -1 ? $", raiding Holy Order land at {c.RaidX:0} {c.RaidZ:0}" : "") +
                     (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : ""));
             }
             return sb.ToString();
