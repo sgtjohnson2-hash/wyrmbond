@@ -6,7 +6,7 @@ namespace Wyrmbond.Mod
     /// <summary>Server config, ModConfig/wyrmbond.json. Entity codes are globs; check them with /wyrmbond scan.</summary>
     public class WyrmbondConfig
     {
-        public string ConfigVersion = "0.3.0";
+        public string ConfigVersion = "0.4.0";
 
         // ---- Which Fantasy Creatures entities we work with ----
         /// <summary>Hostile dragons that can be beaten, tamed and ridden, and that hold lairs.</summary>
@@ -88,6 +88,25 @@ namespace Wyrmbond.Mod
         public double ClanTickSeconds = 1.0;
         /// <summary>Members given new work per clan tick on an idle server (round-robin); scaled by the load governor.</summary>
         public int ClanMembersPerTick = 24;
+        // ---- Stage 2: mines and captives ----
+        public bool EnableMines = true;
+        public bool EnableCaptives = true;
+        /// <summary>
+        /// Orks dig through anyone's land, claimed or not, players' included (Bill's rule). Every block they break in a land
+        /// claim, and every container they break, is written to the server audit log. Off = they skip claimed land.
+        /// </summary>
+        public bool OrksIgnoreOwnership = true;
+        /// <summary>Dug-up things a miner carries home to the clan's stock. Other drops from stone, soil, sand and gravel are rubble.</summary>
+        public List<string> MineKeepItems = new()
+        {
+            "game:ore-*", "game:nugget-*", "game:gem-*", "game:crystal-*", "game:coal*", "game:charcoal", "game:clay-*",
+            "game:flint", "game:quartz*", "game:sulfur*", "game:saltpeter*", "game:powdered*", "game:metalbit-*",
+        };
+        /// <summary>Blocks orks never dig.</summary>
+        public List<string> MineNeverDig = new() { "game:mantle*", "game:bedrock*" };
+        /// <summary>Creatures (besides players) that orks take alive instead of killing, when their clan has a pen.</summary>
+        public List<string> CaptureCodes = new() { "fantasycreatures:ork-*", "fantasycreatures:orc-*", "fantasycreatures:*goblin-*", "holyorder:*" };
+
         public float WorkSpeed = 0.03f;
         public float RaidSpeed = 0.04f;
 

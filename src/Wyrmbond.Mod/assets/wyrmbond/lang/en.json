@@ -114,5 +114,10 @@
   "say-greet-any-1": "{4} watches you.",
   "say-unknown-any-1": "{4} tilts its head.",
   "say-unknown-any-2": "Hrmm.",
-  "say-unknown-any-3": "{4} snorts a little smoke."
+  "say-unknown-any-3": "{4} snorts a little smoke.",
+  "captured": "The orks of {0} beat you down and clamp an iron collar round your neck. You are their slave now. Get out of their land to be free.",
+  "freed": "The collar is off. You are free.",
+  "spotted": "The orks have seen you out of the pen! Run for the edge of their land.",
+  "free-guarded": "An ork is watching. You can't get the collar off with it this close.",
+  "free-done": "You pry the collar off {0}."
 }

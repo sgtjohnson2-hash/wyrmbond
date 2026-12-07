@@ -72,6 +72,32 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 - Commands: `/wyrmbond clans`, `/wyrmbond foundclan` (test: the wild orks near you found a clan), `/wyrmbond disband <id>`.
 - **Coming next:** stage 2 adds mines that strip the land, collared captives (players too, held in a pen) and the ownership switch. Stage 3 adds forges with real smelting.
 
+### Ork clans stage 2: pit mines and collared captives (`EnableMines`, `EnableCaptives`, `OrksIgnoreOwnership`, all on by default)
+**Pit mines**
+- At 10 members a clan opens a pit 26 blocks north of its totem.
+- The pit is a terraced open cut. Each layer down is one block narrower, so orks can walk down the steps.
+- Its radius grows with the clan (4 + 2 per square root of members) with no limit, and it goes as deep as it is wide. Every time it widens, the orks cut the new ring from the top down, so it keeps stripping the land around it.
+- Every block is dug by an ork, or a collared ork slave, standing next to it with bare hands. Harder blocks take longer (2.5 s per point of resistance). Every block counts against the shared block budget (`OrkBlockChangesPerSecond`, scaled by the load governor).
+- Ore, nuggets, gems, crystals, coal, clay, flint, sulfur and the like (`MineKeepItems`) are carried back to the totem into the clan's stock. `/wyrmbond clans` shows the stock; stage 3 forges will smelt it.
+- Plain stone, soil, sand and gravel drops are left as rubble and vanish (no item litter piling up). Other drops are left on the ground.
+- Orks never dig the mantle, never dig next to water or lava (no flooding the pit), never dig inside Holy Order land, and never dig their own camp.
+
+**Anyone's land (Bill's rule)**
+- With `OrksIgnoreOwnership` on (the default), orks dig through land claims, players' included.
+- Every block they break inside a land claim, and every container they break, is written to the server audit log with the clan, block, position and claim owner.
+- Containers are broken properly, so their contents spill out and aren't deleted.
+- Vintage Story doesn't record who placed a block, so outside land claims and containers there's no way to tell a player's block from a natural one.
+- Turn the switch off and orks skip claimed land.
+
+**Captives**
+- At 8 members a clan builds a closed log pen (7×7 ring, 2 high, no gate) south of its palisade.
+- Once 80% of the pen stands, a blow from a clan ork that would kill an enemy in their land (or on a raid) leaves the victim at 1 HP instead. The orks collar the victim and their attacker drags them to the pen and lifts them over the fence.
+- This applies to players (outside Holy Order land, or anywhere on a raid), orks of other clans, goblins and Holy Order men.
+- Collared orks work the clan's mine as slaves and can't fight. An unwatched slave (no adult of the clan within 16 blocks) has a 5% chance per day to slip away. Captives eat half an ork's share of the clan's food.
+- A captive player who gets out of the pen and is seen by an adult ork within 20 blocks is attacked again, then beaten down and dragged back. A player who gets past the clan's land (plus 8 blocks) is free. A player who dies respawns free.
+- Any other player can free a captive by sneak + right-clicking with an empty hand, if no adult ork of that clan is within 8 blocks.
+- Holy Order men get the agreed attributes (`wyrmbondCaptiveOf`, `wyrmbondPen`); holyorder decides how they act. Removing both attributes frees a captive.
+
 ### Dragon minds, mates, eggs and young — `EnableDragonMinds`, `EnableDragonBreeding`, both on by default
 Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copied from Fantasy Creatures).
 - **Name and sex.** Each dragon gets an old-tongue name (some get an epithet, like "the Old") and is male or female. Look at it to see them.
@@ -114,6 +140,8 @@ Watched attributes on dragons:
 - `wyrmbondYoung` (tree: born, growDays, mother, father, imprint), present while it is a hatchling
 
 ## Known risks to check in game
+- **Dragging captive players** moves them in small teleports behind the ork that holds them. Expect some rubber-banding on the captive's screen.
+- **Pit paths**: orks walk down the pit's steps with the game's pathfinder. A digger that can't reach its block gives that block up after 2 minutes.
 - **Hatchling size**: hatchlings are shrunk on the client the same way vanilla baby animals grow, by changing that one entity's size. If the game ever shares that setting across entities, the code detects it and leaves the size alone. The hatchling then looks full-size but keeps its small hitbox and health.
 - **Dragon chat**: when The BASICs takes over chat, the vanilla chat event may not fire, so dragons might not answer what people say. Their own warnings and greetings still work.
 - **Ork clans**: children are full-size orks, because the shape can't be scaled per entity. Their paths use the game's pathfinder, so expect some orks to get stuck on cliffs. Stuck jobs are dropped after 2 minutes.

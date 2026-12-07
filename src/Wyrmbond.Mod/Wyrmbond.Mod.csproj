@@ -13,7 +13,7 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\$(Configuration)\Mods\wyrmbond</OutputPath>
-    <ModVersion>0.3.0</ModVersion>
+    <ModVersion>0.4.0</ModVersion>
     <VINTAGE_STORY Condition="'$(VINTAGE_STORY)' == ''">/opt/vsref</VINTAGE_STORY>
     <VsLibDir Condition="Exists('$(VINTAGE_STORY)/Lib/Newtonsoft.Json.dll')">$(VINTAGE_STORY)/Lib</VsLibDir>
     <VsLibDir Condition="'$(VsLibDir)' == ''">$(VINTAGE_STORY)</VsLibDir>

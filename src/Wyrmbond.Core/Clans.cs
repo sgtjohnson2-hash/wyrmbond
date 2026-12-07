@@ -56,6 +56,33 @@ namespace Wyrmbond.Core
         public double PlaceSeconds = 2;
         public int PalisadeRadius = 9;
         public int PalisadeHeight = 2;
+        // ---- Mines (stage 2) ----
+        /// <summary>Population at which a clan opens its pit mine.</summary>
+        public int MineAtPopulation = 10;
+        /// <summary>Blocks from the totem to the pit's centre (north of camp).</summary>
+        public int MineOffset = 26;
+        public double MineRadiusBase = 4;
+        public double MineRadiusPerSqrtMember = 2;
+        /// <summary>0 = no limit: the pit keeps widening as the clan grows.</summary>
+        public double MineMaxRadius = 0;
+        /// <summary>0 = no limit (down to the mantle).</summary>
+        public int MineMaxDepth = 0;
+        /// <summary>Seconds of bare-handed digging per point of block resistance (stone ~2, soil ~0.5).</summary>
+        public double MineSecondsPerResistance = 2.5;
+        /// <summary>Share of idle adults sent to the mine, 0..1 (slaves always mine).</summary>
+        public double MinerShare = 0.3;
+
+        // ---- Captives (stage 2) ----
+        public int PenAtPopulation = 8;
+        public int PenRadius = 3;
+        public int PenOffset = 16;
+        /// <summary>Pen counts as built once this share of its logs stand.</summary>
+        public double PenReadyShare = 0.8;
+        /// <summary>Chance per in-game day that an unwatched slave slips away.</summary>
+        public double SlaveEscapeChancePerDay = 0.05;
+        /// <summary>A slave is "watched" when an adult of the clan is this close.</summary>
+        public double SlaveWatchRange = 16;
+
         public int HutsPerTenMembers = 1;
     }
 
@@ -84,6 +111,17 @@ namespace Wyrmbond.Core
         public int Kills;
         /// <summary>Entity code new members are born as (the founders' kind).</summary>
         public string BodyCode;
+        // ---- Stage 2 ----
+        public bool MineOpen;
+        public int MineX, MineZ, MineTopY;
+        public int MineLayer;
+        /// <summary>What the clan has dug up and carried home, by item code. Real items, kept at the totem.</summary>
+        public Dictionary<string, int> Stock = new Dictionary<string, int>();
+        public int BlocksMined;
+        public bool PenReady;
+        /// <summary>Captive keys: player uid, or "e:"+entity id.</summary>
+        public List<string> Captives = new List<string>();
+        public int Captured, Escaped;
 
         public int Population => Bodied.Count + OffScreen;
     }
@@ -217,6 +255,18 @@ namespace Wyrmbond.Core
     /// </summary>
     public static class CampPlanner
     {
+        /// <summary>The pen's closed log ring (no gate: captives are lifted over).</summary>
+        public static List<(int dx, int dz)> PenRing(ClanSettings s)
+        {
+            var (cx, cz) = PenPlan.Center(s);
+            int r = s.PenRadius;
+            var ring = new List<(int, int)>();
+            for (int dx = -r; dx <= r; dx++)
+                for (int dz = -r; dz <= r; dz++)
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dz)) == r) ring.Add((cx + dx, cz + dz));
+            return ring;
+        }
+
         public static List<PlanBlock> Plan(int population, double territoryRadius, ClanSettings s)
         {
             var plan = new List<PlanBlock>();
@@ -252,7 +302,14 @@ namespace Wyrmbond.Core
                         }
             }
 
-            // 4. Boundary totems marking the tribe's land, 2 high, at the 8 compass points.
+            // 4. A closed log pen for captives, outside the palisade on the south side, once the clan is big enough.
+            if (population >= s.PenAtPopulation)
+            {
+                foreach (var (dx, dz) in PenRing(s))
+                    for (int y = 0; y < 2; y++) plan.Add(new PlanBlock(dx, y, dz, "pen"));
+            }
+
+            // 5. Boundary totems marking the tribe's land, 2 high, at the 8 compass points.
             int tr = (int)territoryRadius;
             for (int i = 0; i < 8; i++)
             {
@@ -262,6 +319,62 @@ namespace Wyrmbond.Core
             }
             return plan;
         }
+    }
+
+    public static class PenPlan
+    {
+        public static (int dx, int dz) Center(ClanSettings s) => (0, s.PenOffset);
+    }
+
+    /// <summary>
+    /// A terraced open pit: layer k (0 = surface) is a disc of radius R - k, so every layer leaves a one-block step
+    /// orks can walk down. R grows with the clan, so older layers widen too: the pit strips the land around it.
+    /// </summary>
+    public static class MinePlanner
+    {
+        public static double Radius(int population, ClanSettings s)
+        {
+            double r = s.MineRadiusBase + s.MineRadiusPerSqrtMember * Math.Sqrt(Math.Max(0, population));
+            return s.MineMaxRadius > 0 ? Math.Min(r, s.MineMaxRadius) : r;
+        }
+
+        public static int MaxDepth(double radius, ClanSettings s)
+        {
+            int d = (int)Math.Floor(radius);
+            return s.MineMaxDepth > 0 ? Math.Min(d, s.MineMaxDepth) : d;
+        }
+
+        /// <summary>Cells of one layer, nearest the centre first (so diggers work inward-out and leave the step at the rim).</summary>
+        public static List<(int dx, int dz)> Layer(int layer, double radius)
+        {
+            var list = new List<(int, int)>();
+            double r = radius - layer;
+            if (r < 0.5) return list;
+            int ri = (int)Math.Ceiling(r);
+            for (int dx = -ri; dx <= ri; dx++)
+                for (int dz = -ri; dz <= ri; dz++)
+                    if (dx * dx + dz * dz <= r * r) list.Add((dx, dz));
+            list.Sort((a, b) => (a.Item1 * a.Item1 + a.Item2 * a.Item2).CompareTo(b.Item1 * b.Item1 + b.Item2 * b.Item2));
+            return list;
+        }
+
+        public static (int dx, int dz) Center(ClanSettings s) => (0, -s.MineOffset);
+
+        /// <summary>Seconds to dig a block bare-handed.</summary>
+        public static double DigSeconds(double resistance, ClanSettings s) => Math.Max(0.5, resistance * s.MineSecondsPerResistance);
+    }
+
+    public static class CaptiveRules
+    {
+        /// <summary>Does a blow that would kill instead leave the victim at 1 HP for the taking?</summary>
+        public static bool TakesAlive(double health, double damage, bool penReady, bool alreadyCaptive, bool enemy)
+            => penReady && !alreadyCaptive && enemy && damage >= health && health > 1;
+
+        /// <summary>A captive out of the pen who gets past the clan's land, plus a margin, is free.</summary>
+        public static bool Escaped(double distFromCamp, double territoryRadius, double margin = 8) => distFromCamp > territoryRadius + margin;
+
+        public static bool SlaveSlipsAway(bool watched, double chancePerDay, double days, double roll)
+            => !watched && roll < 1 - Math.Pow(1 - Math.Max(0, Math.Min(1, chancePerDay)), Math.Max(0, days));
     }
 
     public static class OrkNames

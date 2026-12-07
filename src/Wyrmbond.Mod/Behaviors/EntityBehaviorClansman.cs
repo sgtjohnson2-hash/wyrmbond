@@ -8,7 +8,7 @@ using Wyrmbond.Mod.Systems;
 
 namespace Wyrmbond.Mod.Behaviors
 {
-    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home }
+    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort }
 
     /// <summary>
     /// Server-side, on Fantasy Creatures orks. Dormant until the ork belongs to a clan. Carries out one job at a time,
@@ -33,6 +33,10 @@ namespace Wyrmbond.Mod.Behaviors
 
         public int ClanId => entity.WatchedAttributes.GetInt(ClanKey);
         public bool InClan => ClanId != 0;
+        /// <summary>Clan id this ork is held by as a collared slave, 0 if free.</summary>
+        public int SlaveOf => int.TryParse(entity.WatchedAttributes.GetString(EntityBehaviorCaptive.CaptiveKey), out int id) ? id : 0;
+        /// <summary>The clan this ork works for: its own, or the one holding it.</summary>
+        public int WorkClanId => InClan ? ClanId : SlaveOf;
         public bool IsFemale => entity.WatchedAttributes.GetString("wyrmbondSex") == "f";
         public double BornDays => entity.WatchedAttributes.GetDouble("wyrmbondBornDays", -1000);
         public bool IsYoung(double nowDays, double growUpDays) => nowDays - BornDays < growUpDays;
@@ -72,7 +76,14 @@ namespace Wyrmbond.Mod.Behaviors
 
         bool Veto(IAiTask task)
         {
-            if (!InClan || WyrmbondSystem.Config?.EnableOrkClans != true) return true;
+            if (WyrmbondSystem.Config?.EnableOrkClans != true) return true;
+            if (!InClan && SlaveOf != 0)
+            {
+                // Collared: no fighting, no wandering off from work.
+                if (TaskTargets.IsTargeting(task)) return false;
+                return !(Job != ClanJob.None && TaskTargets.IsWander(task));
+            }
+            if (!InClan) return true;
             var cfg = WyrmbondSystem.Config.Clans;
             // Young orks don't fight.
             if (IsYoung(entity.World.Calendar.TotalDays, cfg.GrowUpDays) && TaskTargets.IsTargeting(task)) return false;
@@ -100,7 +111,7 @@ namespace Wyrmbond.Mod.Behaviors
 
         public override void OnGameTick(float dt)
         {
-            if (entity.Api.Side != EnumAppSide.Server || !InClan || Job == ClanJob.None || !entity.Alive) return;
+            if (entity.Api.Side != EnumAppSide.Server || WorkClanId == 0 || Job == ClanJob.None || !entity.Alive) return;
             tickAccum += dt;
             if (tickAccum < 0.25f) return;
             float step = tickAccum;
@@ -111,7 +122,7 @@ namespace Wyrmbond.Mod.Behaviors
 
             // Give up on a job that's taking far too long (blocked path, unreachable target).
             if (entity.World.ElapsedMilliseconds - JobStartMs > 120000) { sys.JobFailed(this); Finish(); return; }
-            if (TaskTargets.InCombat(entity) && Job != ClanJob.Raid && Job != ClanJob.Hunt) return; // fight first, work later
+            if (TaskTargets.InCombat(entity) && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort) return; // fight first, work later
 
             sys.Work(this, step, ref workAccum);
         }

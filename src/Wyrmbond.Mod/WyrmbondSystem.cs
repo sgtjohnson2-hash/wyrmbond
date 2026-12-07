@@ -45,6 +45,7 @@ namespace Wyrmbond.Mod
             api.RegisterEntityBehaviorClass(EntityBehaviorAttackerMemory.Code, typeof(EntityBehaviorAttackerMemory));
             api.RegisterEntityBehaviorClass(EntityBehaviorClansman.Code, typeof(EntityBehaviorClansman));
             api.RegisterEntityBehaviorClass(EntityBehaviorDragonMind.Code, typeof(EntityBehaviorDragonMind));
+            api.RegisterEntityBehaviorClass(EntityBehaviorCaptive.Code, typeof(EntityBehaviorCaptive));
             api.RegisterBlockClass(Blocks.BlockDragonEgg.ClassName, typeof(Blocks.BlockDragonEgg));
             api.RegisterBlockEntityClass(Blocks.BlockEntityDragonEgg.ClassName, typeof(Blocks.BlockEntityDragonEgg));
             api.RegisterMountable(WyrmSeat.ClassName, WyrmSeat.GetMountable);
@@ -117,6 +118,8 @@ namespace Wyrmbond.Mod
                 if (type.Code.Path == "player" && type.Code.Domain == "game")
                 {
                     AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorAttackerMemory.Code });
+                    // First in the list, so a lethal ork blow can be turned into a capture before health takes it.
+                    PrependServerBehavior(type, new JObject { ["code"] = EntityBehaviorCaptive.Code });
                     continue;
                 }
 
@@ -166,6 +169,11 @@ namespace Wyrmbond.Mod
                     AddClientBehavior(type, (JObject)mind.DeepClone());
                     added.Add("mind");
                 }
+                if (Glob.MatchAny(cfg.CaptureCodes, code) && HasTaskAi(type))
+                {
+                    PrependServerBehavior(type, new JObject { ["code"] = EntityBehaviorCaptive.Code });
+                    added.Add("captive");
+                }
                 if (friendly)
                 {
                     AddServerBehavior(type, new JObject { ["code"] = EntityBehaviorDragonBargain.Code });
@@ -195,6 +203,15 @@ namespace Wyrmbond.Mod
         {
             if (type.Server == null) return;
             type.Server.BehaviorsAsJsonObj = Append(type.Server.BehaviorsAsJsonObj, json);
+        }
+
+        static void PrependServerBehavior(EntityProperties type, JObject json)
+        {
+            if (type.Server == null) return;
+            var arr = type.Server.BehaviorsAsJsonObj ?? Array.Empty<JsonObject>();
+            string code = json["code"].ToString();
+            if (arr.Any(b => b["code"].AsString() == code)) return;
+            type.Server.BehaviorsAsJsonObj = new[] { new JsonObject(json) }.Concat(arr).ToArray();
         }
 
         static void AddClientBehavior(EntityProperties type, JObject json)

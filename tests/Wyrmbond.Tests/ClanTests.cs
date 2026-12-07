@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Wyrmbond.Core;
@@ -142,5 +143,70 @@ public class ClanTests
         Assert.NotNull(cell);
         Assert.InRange(cell.Value.dx, 24, 40);
         Assert.Null(RuinRules.BestCell(new[] { (1, 1) }));
+    }
+}
+
+public class MineAndCaptiveTests
+{
+    readonly ClanSettings s = new ClanSettings();
+
+    [Fact]
+    public void PitWidensWithPopulationWithoutLimit()
+    {
+        Assert.True(MinePlanner.Radius(400, s) > MinePlanner.Radius(20, s));
+        Assert.True(MinePlanner.Radius(10000, s) > 100);
+        var capped = new ClanSettings { MineMaxRadius = 10 };
+        Assert.Equal(10, MinePlanner.Radius(10000, capped));
+    }
+
+    [Fact]
+    public void LayersShrinkByOneSoOrksCanWalkDown()
+    {
+        var top = MinePlanner.Layer(0, 6);
+        var next = MinePlanner.Layer(1, 6);
+        Assert.True(top.Count > next.Count);
+        Assert.Contains((6, 0), top);
+        Assert.DoesNotContain((6, 0), next);
+        Assert.Contains((5, 0), next);
+        Assert.Empty(MinePlanner.Layer(7, 6));
+        Assert.Equal((0, 0), top[0]); // centre first
+    }
+
+    [Fact]
+    public void DepthFollowsRadiusUnlessLimited()
+    {
+        Assert.Equal(12, MinePlanner.MaxDepth(12.7, s));
+        Assert.Equal(5, MinePlanner.MaxDepth(12.7, new ClanSettings { MineMaxDepth = 5 }));
+    }
+
+    [Fact]
+    public void PenIsClosedRingOutsidePalisade()
+    {
+        var ring = CampPlanner.PenRing(s);
+        Assert.Equal(8 * s.PenRadius, ring.Count);
+        Assert.All(ring, c => Assert.True(Math.Sqrt(c.dx * c.dx + c.dz * c.dz) > s.PalisadeRadius));
+        var plan = CampPlanner.Plan(s.PenAtPopulation, 40, s);
+        Assert.Equal(ring.Count * 2, plan.Count(p => p.Part == "pen"));
+        Assert.DoesNotContain(CampPlanner.Plan(s.PenAtPopulation - 1, 40, s), p => p.Part == "pen");
+    }
+
+    [Fact]
+    public void LethalBlowTakesAliveOnlyWithPen()
+    {
+        Assert.True(CaptiveRules.TakesAlive(5, 9, true, false, true));
+        Assert.False(CaptiveRules.TakesAlive(5, 9, false, false, true));
+        Assert.False(CaptiveRules.TakesAlive(5, 3, true, false, true));
+        Assert.False(CaptiveRules.TakesAlive(5, 9, true, true, true));
+        Assert.False(CaptiveRules.TakesAlive(5, 9, true, false, false));
+    }
+
+    [Fact]
+    public void EscapeAndSlipping()
+    {
+        Assert.True(CaptiveRules.Escaped(60, 40));
+        Assert.False(CaptiveRules.Escaped(45, 40));
+        Assert.False(CaptiveRules.SlaveSlipsAway(true, 1, 1, 0));
+        Assert.True(CaptiveRules.SlaveSlipsAway(false, 0.05, 1, 0.01));
+        Assert.False(CaptiveRules.SlaveSlipsAway(false, 0.05, 1, 0.5));
     }
 }

@@ -22,7 +22,7 @@ namespace Wyrmbond.Mod.Systems
     /// Off by one switch (EnableOrkClans). No items, stats or bodies from nothing: founders are wild orks that were
     /// already in the world, every child costs food, and bodies beyond the CPU cap wait off-screen in the camp.
     /// </summary>
-    public class OrkClanSystem
+    public partial class OrkClanSystem
     {
         const string SaveKey = "wyrmbond-clans";
         readonly ICoreServerAPI sapi;
@@ -35,7 +35,7 @@ namespace Wyrmbond.Mod.Systems
         static readonly System.Reflection.FieldInfo HarvestedBlockCodeField =
             typeof(BlockBehaviorHarvestable).GetField("harvestedBlockCode", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
-        class ClanRuntime
+        partial class ClanRuntime
         {
             public List<PlanBlock> Plan = new();
             public int PlanForPop = -1;
@@ -199,6 +199,7 @@ namespace Wyrmbond.Mod.Systems
             DefendLand(clan, rt, members);
             ManageRaid(clan, members);
             ScanStep(clan, rt);
+            Stage2Tick(clan, rt, members);
 
             // Hand out work, a few members per tick.
             int n = Math.Min(Math.Max(2, (int)(Cfg.ClanMembersPerTick * Factor)), members.Count);
@@ -341,6 +342,7 @@ namespace Wyrmbond.Mod.Systems
                 clan.OffScreen++;
             }
 
+            SlaveDay(clan, days);
             ClanRules.Bloodlust(clan, days, S);
             var intent = ClanRules.DecideWar(clan, Clans, S, out var target);
             if (intent != ClanIntent.Settle && clan.RaidTargetClan == 0)
@@ -534,6 +536,7 @@ namespace Wyrmbond.Mod.Systems
         public bool IsEnemyOf(ClanState clan, Entity e, bool raiding = false)
         {
             if (e == null || !e.Alive) return false;
+            if (e.WatchedAttributes.GetString(EntityBehaviorCaptive.CaptiveKey) == clan.Id.ToString()) return false; // ours already
             if (e is EntityPlayer p)
             {
                 var mode = (p.Player as IServerPlayer)?.WorldData.CurrentGameMode;
@@ -603,6 +606,7 @@ namespace Wyrmbond.Mod.Systems
             {
                 if (FoodValue(carried) > 0) { m.Assign(ClanJob.Return); return; }
                 if (carried.Block != null && TryPlanTarget(clan, rt, out var bp, out int idx)) { m.Assign(ClanJob.Build, bp, planIndex: idx); return; }
+                if (IsStockItem(carried)) { m.Assign(ClanJob.Return); return; }
                 sapi.World.SpawnItemEntity(carried, e.Pos.XYZ);
                 m.Carried = null;
             }
@@ -610,6 +614,7 @@ namespace Wyrmbond.Mod.Systems
             bool hungry = clan.Food < clan.Population * S.UpkeepPerMemberPerDay * 2;
             bool planOpen = TryPlanTarget(clan, rt, out _, out _, peek: true);
             bool gatherFood = hungry || !planOpen || index % 5 >= 2;
+            if (!hungry && TryAssignMine(clan, rt, m, index)) return;
 
             if (gatherFood)
             {
@@ -749,7 +754,7 @@ namespace Wyrmbond.Mod.Systems
 
         public void Work(EntityBehaviorClansman m, float dt, ref double accum)
         {
-            var clan = Get(m.ClanId);
+            var clan = Get(m.WorkClanId);
             if (clan == null) { m.Finish(); return; }
             var ba = sapi.World.BlockAccessor;
             var e = m.entity;
@@ -758,6 +763,14 @@ namespace Wyrmbond.Mod.Systems
 
             switch (m.Job)
             {
+                case ClanJob.Mine:
+                    WorkMine(m, clan, dt, ref accum);
+                    return;
+
+                case ClanJob.Escort:
+                    WorkEscort(m, clan, dt);
+                    return;
+
                 case ClanJob.Home:
                     if (Reach(m, camp, 6, speed)) m.Finish();
                     return;
@@ -861,8 +874,9 @@ namespace Wyrmbond.Mod.Systems
                     var carried = m.Carried;
                     if (carried == null) { m.Finish(); return; }
                     if (!Reach(m, camp, 3, speed)) return;
-                    // Brought home and eaten at the totem: food the clan has really gathered.
-                    clan.Food += FoodValue(carried);
+                    // Brought home to the totem: food is eaten, finds go on the pile.
+                    if (FoodValue(carried) > 0) clan.Food += FoodValue(carried);
+                    else Deposit(clan, carried);
                     m.Carried = null;
                     m.Finish();
                     return;
@@ -925,6 +939,7 @@ namespace Wyrmbond.Mod.Systems
         void OnEntityDeath(Entity dead, DamageSource src)
         {
             if (!Cfg.EnableOrkClans) return;
+            CaptiveDied(dead);
             int deadClan = dead.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             if (deadClan != 0)
             {
@@ -966,13 +981,14 @@ namespace Wyrmbond.Mod.Systems
                 sb.AppendLine($"#{c.Id} {c.Name}: {c.Bodied.Count} bodied + {c.OffScreen} off-screen, food {c.Food:0}, bloodlust {c.Bloodlust:0}, born {c.Born}, died {c.Died}, kills {c.Kills}, " +
                     $"land r={ClanRules.TerritoryRadius(c, S):0} at {c.X:0} {c.Y:0} {c.Z:0}" +
                     (c.AtWarWith != 0 ? $", at war with #{c.AtWarWith}" : "") + (c.RaidTargetClan > 0 ? $", raiding #{c.RaidTargetClan}" : c.RaidTargetClan == -1 ? $", raiding Holy Order land at {c.RaidX:0} {c.RaidZ:0}" : "") +
-                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : ""));
+                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c));
             }
             return sb.ToString();
         }
 
         public void Disband(ClanState c)
         {
+            FreeAll(c);
             foreach (var id in c.Bodied)
             {
                 var e = sapi.World.GetEntityById(id);
