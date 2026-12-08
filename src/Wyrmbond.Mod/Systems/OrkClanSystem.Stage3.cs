@@ -53,7 +53,8 @@ namespace Wyrmbond.Mod.Systems
             public string Glob;
             public int Qty;
             public long[] Fire;
-            public double StartedMs;
+            public double StartedMs, TargetSince;
+            public long TargetKey;
         }
 
         partial class ClanRuntime
@@ -62,6 +63,8 @@ namespace Wyrmbond.Mod.Systems
             public double LastForgePlanMs = -1e9;
             public int NextTaskId;
             public string ForgeNote, ForgeWhy;
+            public HashSet<string> SurfaceFinds;
+            public double SurfaceSurveyMs = -1e9;
         }
 
         // ======================= planning =======================
@@ -71,7 +74,12 @@ namespace Wyrmbond.Mod.Systems
             rt.Forge.RemoveAll(t => t.Done || (t.Failed && (t.Worker == 0 || !IsWorkingOn(t))));
             // A smith pulled off its step (called home, sent raiding, timed out, died, unloaded) frees the step for another.
             foreach (var t in rt.Forge)
-                if (t.Worker != 0 && !t.Done && !t.Failed && !IsWorkingOn(t)) { t.Worker = 0; }
+                if (t.Worker != 0 && !t.Done && !t.Failed && !IsWorkingOn(t))
+                {
+                    t.Worker = 0;
+                    // A gather target its smith gave up on (couldn't reach it) isn't tried again.
+                    if (t.Kind == "gather" && t.Pos != null) { rt.Failed.Add(t.Pos.Key()); t.Pos = null; }
+                }
 
             // Fires that have burned out wait to be opened.
             double now = NowDays;
@@ -164,6 +172,14 @@ namespace Wyrmbond.Mod.Systems
 
             UpdatePickTier(clan, members);
             rt.ForgeNote = null;
+            // Plan only with stone the clan can really get: stock, the ground near camp, or anything once it has a mine.
+            if (clan.MineOpen) Book.PileAvailable = null;
+            else
+            {
+                var avail = new HashSet<string>(SurfaceFinds(clan, rt));
+                foreach (var kv in have) if (kv.Value > 0) avail.Add(kv.Key);
+                Book.PileAvailable = avail;
+            }
 
             // Firepits first: each one is dry grass and firewood laid stage by stage.
             int pits = ForgeRules.Spots(ForgeStation.Firepit, clan.Population, S);
@@ -199,6 +215,22 @@ namespace Wyrmbond.Mod.Systems
             }
             rt.ForgeNote = (goals.Count == 0 ? "has all it wants" : "can't make " + string.Join(", ", goals.Take(4).Select(g => g.Key.Replace("game:", ""))) + " yet") +
                 (blocked != null && blocked.StartsWith("can't lay") ? "; " + blocked : "");
+        }
+
+        /// <summary>What lies loose on the ground near camp (by the item it drops), surveyed every 5 minutes.</summary>
+        HashSet<string> SurfaceFinds(ClanState clan, ClanRuntime rt)
+        {
+            if (rt.SurfaceFinds != null && NowMs - rt.SurfaceSurveyMs < 300000) return rt.SurfaceFinds;
+            rt.SurfaceSurveyMs = NowMs;
+            var found = new HashSet<string>();
+            int r = S.SurfaceGatherRadius;
+            var c = new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension);
+            sapi.World.BlockAccessor.WalkBlocks(c.AddCopy(-r, -10, -r), c.AddCopy(r, 12, r), (b, x, y, z) =>
+            {
+                if (b.Id == 0 || !b.Code.Path.StartsWith("loose") || b.Drops == null) return;
+                foreach (var d in b.Drops) if (d?.ResolvedItemstack != null) found.Add(d.ResolvedItemstack.Collectible.Code.ToString());
+            });
+            return rt.SurfaceFinds = found;
         }
 
         bool PlanInto(ClanRuntime rt, string key, int qty, Dictionary<string, int> have)
@@ -333,6 +365,7 @@ namespace Wyrmbond.Mod.Systems
         {
             var pack = OrkPack.Of(m.entity);
             if (pack.Count(t.Glob) >= t.Qty) return true;
+            Book.PileAvailable = null;
             string kind = Book.GatherKindFor(t.Glob);
             var have = StockCounts(clan).Where(kv => Glob.Match(t.Glob, kv.Key)).Sum(kv => kv.Value);
             switch (kind)
@@ -345,12 +378,12 @@ namespace Wyrmbond.Mod.Systems
                     if (t.Pos == null || sapi.World.BlockAccessor.GetBlock(t.Pos).Id == 0)
                     {
                         var around = new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension);
-                        t.Pos = FindNear(around, S.SurfaceGatherRadius, b => b.Code.Path.StartsWith("loose") && DropsMatch(b, t.Glob));
+                        t.Pos = FindNear(around, S.SurfaceGatherRadius, b => b.Code.Path.StartsWith("loose") && DropsMatch(b, t.Glob), Rt(clan).Failed);
                         if (t.Pos == null) { Fail(clan, t, "waiting on the mine for " + t.Glob.Replace("game:", "")); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, null);
                     if (r != null) t.Pos = null;
-                    if (r == false) { Fail(clan, t, "can't pick up " + t.Glob.Replace("game:", "")); return false; }
+                    if (++t.Made > 200) { Fail(clan, t, "can't pick up enough " + t.Glob.Replace("game:", "")); return false; }
                     return null;
                 }
                 case "wood":
@@ -370,7 +403,8 @@ namespace Wyrmbond.Mod.Systems
                     // Strip leaves near the trees the clan knows: they drop sticks (and saplings) as for a player's bare hands.
                     if (t.Pos == null)
                     {
-                        t.Pos = FindNear(Rt(clan).Logs.FirstOrDefault() ?? new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension), 6, b => b.BlockMaterial == EnumBlockMaterial.Leaves);
+                        // Low leaves only (bushes, the lowest branches): crowns are out of an ork's reach.
+                        t.Pos = FindNear(new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension), S.SurfaceGatherRadius, b => b.BlockMaterial == EnumBlockMaterial.Leaves, Rt(clan).Failed, LowEnough);
                         if (t.Pos == null) { Fail(clan, t, "no leaves for sticks"); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, null);
@@ -390,7 +424,7 @@ namespace Wyrmbond.Mod.Systems
                     }
                     if (t.Pos == null)
                     {
-                        t.Pos = FindNear(m.entity.Pos.AsBlockPos, 16, b => b.Code.Path.StartsWith("tallgrass-"));
+                        t.Pos = FindNear(m.entity.Pos.AsBlockPos, 24, b => b.Code.Path.StartsWith("tallgrass-"), Rt(clan).Failed);
                         if (t.Pos == null) { Fail(clan, t, "no tall grass"); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, EnumTool.Knife);
@@ -406,17 +440,33 @@ namespace Wyrmbond.Mod.Systems
         static bool DropsMatch(Block b, string glob) =>
             b.Drops != null && b.Drops.Any(d => d?.ResolvedItemstack != null && OrkPack.Matches(d.ResolvedItemstack, glob));
 
-        BlockPos FindNear(BlockPos around, int r, System.Func<Block, bool> match)
+        BlockPos FindNear(BlockPos around, int r, System.Func<Block, bool> match, HashSet<long> skip = null, System.Func<IBlockAccessor, BlockPos, bool> posOk = null)
         {
             var ba = sapi.World.BlockAccessor;
             BlockPos best = null; int bestD = int.MaxValue;
-            ba.WalkBlocks(around.AddCopy(-r, -4, -r), around.AddCopy(r, 8, r), (b, x, y, z) =>
+            ba.WalkBlocks(around.AddCopy(-r, -6, -r), around.AddCopy(r, 10, r), (b, x, y, z) =>
             {
                 if (b.Id == 0 || !match(b)) return;
                 int d = (x - around.X) * (x - around.X) + (z - around.Z) * (z - around.Z) + (y - around.Y) * (y - around.Y);
-                if (d < bestD) { bestD = d; best = new BlockPos(x, y, z, around.dimension); }
+                if (d >= bestD) return;
+                var p = new BlockPos(x, y, z, around.dimension);
+                if (skip != null && skip.Contains(p.Key())) return;
+                if (posOk != null && !posOk(ba, p)) return;
+                bestD = d; best = p;
             });
             return best;
+        }
+
+        /// <summary>A block an ork can reach standing on the ground: solid footing within 3 blocks below it.</summary>
+        static bool LowEnough(IBlockAccessor ba, BlockPos p)
+        {
+            for (int dy = 1; dy <= 3; dy++)
+            {
+                var b = ba.GetBlock(p.DownCopy(dy));
+                if (b.BlockMaterial is EnumBlockMaterial.Leaves) continue;
+                if (b.SideSolid[BlockFacing.UP.Index]) return true;
+            }
+            return false;
         }
 
         /// <summary>The best tool in the pack for a block, and how fast it cuts.</summary>
@@ -439,7 +489,12 @@ namespace Wyrmbond.Mod.Systems
             var ba = sapi.World.BlockAccessor;
             var b = ba.GetBlock(pos);
             if (b.Id == 0 || b.IsLiquid()) return true;
-            if (!Reach(m, Center(pos), 2.4, Cfg.WorkSpeed)) return null;
+            if (t.TargetSince == 0 || t.TargetKey != pos.Key()) { t.TargetKey = pos.Key(); t.TargetSince = NowMs; }
+            if (!Reach(m, Center(pos), 2.4, Cfg.WorkSpeed))
+            {
+                if (NowMs - t.TargetSince > 40000) { Rt(Get(m.WorkClanId)).Failed.Add(pos.Key()); t.TargetSince = 0; return false; }
+                return null;
+            }
             var (tool, speed, tier) = BestTool(m.entity, b);
             if (b.GetRequiredMiningTier(sapi.World, pos) > tier) return false;
             Face(m.entity, pos);

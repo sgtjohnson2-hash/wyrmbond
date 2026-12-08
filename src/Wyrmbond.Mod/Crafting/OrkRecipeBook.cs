@@ -202,13 +202,23 @@ namespace Wyrmbond.Mod.Crafting
             return list;
         }
 
+        /// <summary>
+        /// Set per clan before planning: what it can actually pick up (its stockpile plus loose stones, flints and ores
+        /// lying near camp). Null = no limit (its mine is open and may turn anything up). Keeps the planner from choosing
+        /// to knap chert when only granite lies about.
+        /// </summary>
+        public HashSet<string> PileAvailable;
+
         public string GatherKindFor(string matchKey)
         {
-            foreach (var (pattern, kind) in cfg().ForgeGatherItems)
-                if (pattern == matchKey || Glob.Match(pattern, matchKey)) return kind;
-            foreach (var (pattern, kind) in cfg().ForgeGatherItems)
-                if (Glob.Match(matchKey, pattern)) return kind;
-            return null;
+            string kind = null;
+            foreach (var (pattern, k) in cfg().ForgeGatherItems)
+                if (pattern == matchKey || Glob.Match(pattern, matchKey)) { kind = k; break; }
+            if (kind == null)
+                foreach (var (pattern, k) in cfg().ForgeGatherItems)
+                    if (Glob.Match(matchKey, pattern)) { kind = k; break; }
+            if (kind == "pile" && PileAvailable != null && !PileAvailable.Any(a => a == matchKey || Glob.Match(matchKey, a))) return null;
+            return kind;
         }
 
         public bool Matches(string matchKey, string itemKey) => Glob.Match(matchKey, itemKey);

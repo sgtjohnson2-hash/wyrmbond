@@ -92,6 +92,17 @@ namespace Wyrmbond.Mod.Behaviors
             if (t != null && t.WatchedAttributes.GetInt(ClanKey) == ClanId) return false;
             // Working orks don't wander off.
             if (Job != ClanJob.None && TaskTargets.IsWander(task)) return false;
+            // Idle orks wander only inside their land.
+            if (TaskTargets.IsWander(task))
+            {
+                var clan = WyrmbondSystem.Instance?.Clans?.Get(ClanId);
+                if (clan != null)
+                {
+                    double r = Wyrmbond.Core.ClanRules.TerritoryRadius(clan, cfg);
+                    double dx = entity.Pos.X - clan.X, dz = entity.Pos.Z - clan.Z;
+                    if (dx * dx + dz * dz > r * r) return false;
+                }
+            }
             return true;
         }
 

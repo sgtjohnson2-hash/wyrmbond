@@ -149,6 +149,13 @@ namespace Wyrmbond.Mod
         public DragonSettings Dragons = new();
         /// <summary>Which entities get a mind. Default: every Fantasy Creatures dragon, walking and flying.</summary>
         public List<string> DragonMindCodes = new() { "fantasycreatures:dragon*" };
+        /// <summary>What hungry dragons hunt. Ork clans near their lair are spared (NeighbourClanRange); other orks and goblins count as prey.</summary>
+        public List<string> DragonPreyCodes = new()
+        {
+            "game:deer-*", "game:pig-*", "game:sheep-*", "game:goat-*", "game:moose-*", "game:aurochs-*", "game:bighorn*",
+            "game:caribou-*", "game:bison-*", "game:wolf-*", "game:bear-*", "game:hyena-*", "game:boar-*", "game:hare-*",
+            "fantasycreatures:ork-*", "fantasycreatures:*goblin-*",
+        };
         /// <summary>Seconds a stranger has, after a hostile dragon warns them, to back off or pay before it attacks.</summary>
         public double DragonWarningSeconds = 20;
         /// <summary>After the warning, a hostile dragon attacks strangers within this range of itself or its nest.</summary>

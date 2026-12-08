@@ -398,6 +398,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (DragonRules.Decay(Mind, entity.World.Calendar.TotalDays, D)) dirty = true;
             if (IsYoung) TickYoung();
             HuntGrudges();
+            HuntForFood();
             TickNest();
             if (speechAccum > 5) { speechAccum = 0; GreetNearby(); }
             if (hoardAccum > D.HoardScanSeconds) { hoardAccum = 0; TickHoard(); }
@@ -466,6 +467,35 @@ namespace Wyrmbond.Mod.Behaviors
             TaskTargets.Alert(entity, worst.Entity);
             if (worst.Entity.Pos.DistanceTo(entity.Pos) > 12)
                 entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(worst.Entity.Pos.XYZ, 0.05f, 4, 4, vetoAttack: false, reason: "grudge", pathfind: true);
+        }
+
+        long preyId; double lastPreySearchMs = -1e9;
+
+        /// <summary>
+        /// A hungry dragon hunts: it picks the nearest game animal around its lair or nest, flies at it and lets its own
+        /// attack AI do the killing. Food comes only from what it kills (see DragonSystem). Neighbour clans are left alone.
+        /// </summary>
+        void HuntForFood()
+        {
+            if (Bonded || (IsYoung && Age < D.FightAtAge) || Mind.Food >= D.FoodPerEgg || TaskTargets.InCombat(entity)) return;
+            double now = entity.World.ElapsedMilliseconds;
+            var prey = preyId != 0 ? entity.World.GetEntityById(preyId) : null;
+            if (prey == null || !prey.Alive)
+            {
+                preyId = 0;
+                if (now - lastPreySearchMs < D.HuntSearchSeconds * 1000) return;
+                lastPreySearchMs = now;
+                var lair = entity.WatchedAttributes.GetTreeAttribute("wyrmbondLair");
+                var home = Nest ?? (lair != null ? new Vec3d(lair.GetDouble("x"), lair.GetDouble("y"), lair.GetDouble("z")) : entity.Pos.XYZ);
+                var codes = Cfg.DragonPreyCodes;
+                prey = entity.World.GetNearestEntity(home, (float)D.HuntRange, (float)D.HuntRange, e =>
+                    e.Alive && e != entity && e is not EntityPlayer && Glob.MatchAny(codes, e.Code.ToString()) && LeavesNeighbourBe(e));
+                if (prey == null) return;
+                preyId = prey.EntityId;
+            }
+            TaskTargets.Alert(entity, prey);
+            if (prey.Pos.DistanceTo(entity.Pos) > 6)
+                entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(prey.Pos.XYZ, 0.05f, 3, 6, vetoAttack: false, reason: "hunt", pathfind: false);
         }
 
         void TickNest()

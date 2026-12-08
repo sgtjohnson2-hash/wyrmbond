@@ -10,6 +10,10 @@ namespace Wyrmbond.Core
         /// <summary>Ork clans camped within this many blocks of a dragon's nest or lair are neighbours: their orks aren't prey
         /// unless the clan hurts the dragon. 0 = dragons treat every ork as prey.</summary>
         public double NeighbourClanRange = 160;
+        /// <summary>A dragon short of food (below FoodPerEgg) hunts game within this range of its lair or nest.</summary>
+        public double HuntRange = 96;
+        /// <summary>Seconds between looks for prey when none is in range.</summary>
+        public double HuntSearchSeconds = 60;
 
         // ---- Memory of people ----
         /// <summary>Opinion lost per point of damage someone deals it (dragons have ~100 HP in Fantasy Creatures).</summary>

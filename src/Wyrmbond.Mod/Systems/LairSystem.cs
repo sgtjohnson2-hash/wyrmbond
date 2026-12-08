@@ -133,6 +133,8 @@ namespace Wyrmbond.Mod.Systems
                 double dx = e.Pos.X - l.X, dz = e.Pos.Z - l.Z;
                 if (dx * dx + dz * dz < c.LairLeash * c.LairLeash) continue;
                 if (TaskTargets.InCombat(e)) continue;
+                var dir = e.GetBehavior<EntityBehaviorDirected>();
+                if (dir != null && dir.Active && dir.Reason == "hunt" && dx * dx + dz * dz < c.Dragons.HuntRange * c.Dragons.HuntRange * 1.5) continue; // out hunting
                 e.GetBehavior<EntityBehaviorDirected>()?.MoveTo(new Vec3d(l.X, l.Y, l.Z), (float)c.LairHomeSpeed, 3, 20, vetoAttack: false, reason: "home");
             }
         }
