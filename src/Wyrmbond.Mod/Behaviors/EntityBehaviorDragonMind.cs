@@ -326,6 +326,7 @@ namespace Wyrmbond.Mod.Behaviors
         /// </summary>
         bool LeavesNeighbourBe(Entity target)
         {
+            if (IsMurmur(target)) return true; // blighted orks, thralls: never spared
             if (InVendettaWith(target)) return true;
             // Orks: with DragonsSpareOrks every clan's orks (and wild orks) are left alone; otherwise only neighbour clans.
             int clanId = target.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);

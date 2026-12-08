@@ -163,6 +163,7 @@ Each clan keeps its own view of the Order: a standing from -100 to 100 (it start
 ### Dragons and the Murmur blight (0.5.15)
 - Dragons hate the blight. Every 20 seconds a dragon looks around its lair or nest (48 blocks) and around itself for Murmur blocks, flies over and breathes fire on them. That calls Murmur's own ignite, so the burn wave runs through connected rot and hurts a heart the same way a player's torch does, and a real fire block is placed above.
 - A healthy dragon sets a blighted dragon within 12 blocks on fire.
+- With Murmur 0.5.0 or later, any creature the blight fully takes keeps its body. A clan casts out a taken member, captive or slave right away (0.5.22). After that, orks and dragons treat it, and every Murmur creature, as an enemy.
 - Infection is Murmur's. With Murmur 0.4.0 or later, dragons catch the blight at 0.35 times the normal rate. A dragon that is fully taken keeps its body, loses its bond, and spits Murmur's spore plasma. Wyrmbond's mind then stands down: no burning, speech, taming, bargaining, mating, eggs, nest or vendettas, and it may attack anything that isn't Murmur. With an older Murmur, a taken dragon dies and rises as a thrall.
 
 ### Spawn, stat and loot tuning

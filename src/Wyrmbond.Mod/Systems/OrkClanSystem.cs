@@ -198,6 +198,7 @@ namespace Wyrmbond.Mod.Systems
 
         void ClanTick(ClanState clan)
         {
+            DropBlighted(clan);
             var members = LoadedMembers(clan);
             if (members.Count == 0 && !CampLoaded(clan)) return;
             var rt = Rt(clan);
@@ -582,6 +583,7 @@ namespace Wyrmbond.Mod.Systems
         {
             if (e == null || !e.Alive) return false;
             if (e.WatchedAttributes.GetString(EntityBehaviorCaptive.CaptiveKey) == clan.Id.ToString()) return false; // ours already
+            if (IsMurmurFoe(e)) return true; // the blight is everyone's enemy
             if (e is EntityPlayer p)
             {
                 var mode = (p.Player as IServerPlayer)?.WorldData.CurrentGameMode;
