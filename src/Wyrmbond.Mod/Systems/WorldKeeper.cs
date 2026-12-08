@@ -30,6 +30,9 @@ namespace Wyrmbond.Mod.Systems
         readonly ICoreServerAPI sapi;
         readonly Func<WyrmbondConfig> cfg;
         readonly Dictionary<long, double> forced = new();
+        /// <summary>Where each clansman and lair dragon was last seen. Its columns stay held even while it isn't loaded,
+        /// so one that wandered into a column that then unloaded is loaded back with it instead of being lost.</summary>
+        Dictionary<long, double[]> lastSeen = new();
         static HashSet<long> awake = new();
         static object harmony;
         static Type harmonyType;
@@ -46,7 +49,13 @@ namespace Wyrmbond.Mod.Systems
                 foreach (var key in JsonConvert.DeserializeObject<long[]>(Encoding.UTF8.GetString(data)) ?? Array.Empty<long>())
                     if (forced.TryAdd(key, Now))
                         api.WorldManager.LoadChunkColumnPriority((int)(key >> 32), (int)(uint)key, new ChunkLoadOptions { KeepLoaded = true });
-            api.Event.GameWorldSave += () => api.WorldManager.SaveGame.StoreData(SaveKey, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(forced.Keys.ToArray())));
+            var seen = api.WorldManager.SaveGame.GetData(SaveKey + "-seen");
+            if (seen != null) lastSeen = JsonConvert.DeserializeObject<Dictionary<long, double[]>>(Encoding.UTF8.GetString(seen)) ?? new();
+            api.Event.GameWorldSave += () =>
+            {
+                api.WorldManager.SaveGame.StoreData(SaveKey, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(forced.Keys.ToArray())));
+                api.WorldManager.SaveGame.StoreData(SaveKey + "-seen", Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(lastSeen)));
+            };
             api.Event.RegisterGameTickListener(Tick, 1000, 1300);
         }
 
@@ -114,11 +123,12 @@ namespace Wyrmbond.Mod.Systems
             // Who we keep alive: bodied clansmen and their captives, lair dragons, dragons with eggs or young about.
             var anchors = new List<Entity>();
             var points = new List<(Vec3d at, int radius)>();
+            var wanted = new HashSet<long>();
             int cs = GlobalConstants.ChunkSize;
             if (mod.Clans != null)
                 foreach (var clan in mod.Clans.Clans)
                 {
-                    foreach (var id in clan.Bodied) { var e = sapi.World.GetEntityById(id); if (e != null && e.Alive) anchors.Add(e); }
+                    foreach (var id in clan.Bodied) { wanted.Add(id); var e = sapi.World.GetEntityById(id); if (e != null && e.Alive) anchors.Add(e); }
                     foreach (var key in clan.Captives) if (key.StartsWith("e:") && long.TryParse(key.Substring(2), out long cid)) { var e = sapi.World.GetEntityById(cid); if (e != null && e.Alive && e is not EntityPlayer) anchors.Add(e); }
                     // The camp, its mine and its forge yard.
                     double reach = Math.Max(48, c.Clans.MineOffset + Wyrmbond.Core.MinePlanner.Radius(clan.Population, c.Clans) + 8);
@@ -128,6 +138,7 @@ namespace Wyrmbond.Mod.Systems
                 foreach (var l in mod.Lairs.Lairs)
                 {
                     points.Add((new Vec3d(l.X, l.Y, l.Z), 1));
+                    wanted.Add(l.EntityId);
                     var e = sapi.World.GetEntityById(l.EntityId);
                     if (e != null && e.Alive) anchors.Add(e);
                 }
@@ -151,15 +162,19 @@ namespace Wyrmbond.Mod.Systems
                 awake = next;
             }
 
-            // Chunks: every 10 s, wider rings around camps and lairs, the configured radius around each member.
-            if (c.KeepLoadedRadius > 0 && now - lastLoad >= 10)
+            foreach (var a in anchors) lastSeen[a.EntityId] = new[] { a.Pos.X, a.Pos.Y, a.Pos.Z };
+            foreach (var id in lastSeen.Keys.ToList()) if (!wanted.Contains(id)) lastSeen.Remove(id);
+
+            // Chunks: every 2 s, wider rings around camps and lairs, the configured radius around each member where it
+            // is now, or where it was last seen if its column unloaded (loading it brings the member back).
+            if (c.KeepLoadedRadius > 0 && now - lastLoad >= 2)
             {
                 lastLoad = now;
                 foreach (var (at, radius) in points) KeepLoaded(at, Math.Max(radius, c.KeepLoadedRadius));
-                foreach (var a in anchors) KeepLoaded(a.Pos.XYZ, c.KeepLoadedRadius);
+                foreach (var kv in lastSeen) KeepLoaded(new Vec3d(kv.Value[0], kv.Value[1], kv.Value[2]), c.KeepLoadedRadius);
             }
             if (now - lastRelease >= 30) { lastRelease = now; Release(now); }
-            Status = $"on: {awake.Count} creatures awake, {forced.Count} chunk columns held";
+            Status = $"on: {anchors.Count} of {wanted.Count} clansmen and lair dragons loaded, {awake.Count} creatures awake, {forced.Count} chunk columns held";
             Gov?.Spent(sw.Elapsed.TotalMilliseconds);
         }
 

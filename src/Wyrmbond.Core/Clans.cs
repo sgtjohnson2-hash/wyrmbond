@@ -28,6 +28,8 @@ namespace Wyrmbond.Core
         public double StarveAfterDays = 4;
         /// <summary>Members straying more than this many blocks beyond the clan's land are called home (raiders and escorts excepted).</summary>
         public double LeashBeyondLand = 48;
+        /// <summary>How far from camp smiths look for loose stones, flints and surface ores to pick up.</summary>
+        public int SurfaceGatherRadius = 48;
         public double GrowUpDays = 6;
         /// <summary>
         /// Optional hard limits on bodies (0 = none, the default). Normally the load governor decides: orks get bodies

@@ -311,10 +311,21 @@ namespace Wyrmbond.Mod.Systems
             switch (kind)
             {
                 case "pile":
-                    // Only the mine brings these in. Done if the piles hold enough; otherwise this plan waits on the miners.
-                    if (have >= t.Qty) return true;
-                    Fail(clan, t, "waiting on the mine for " + t.Glob.Replace("game:", ""));
-                    return false;
+                {
+                    // Done if the piles hold enough. Otherwise pick it up off the ground the way a player starts out: loose
+                    // stones, flints and surface ores near camp, broken by hand for whatever the game drops. Beyond that, the mine.
+                    if (have + pack.Count(t.Glob) >= t.Qty) return true;
+                    if (t.Pos == null || sapi.World.BlockAccessor.GetBlock(t.Pos).Id == 0)
+                    {
+                        var around = new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension);
+                        t.Pos = FindNear(around, S.SurfaceGatherRadius, b => b.Code.Path.StartsWith("loose") && DropsMatch(b, t.Glob));
+                        if (t.Pos == null) { Fail(clan, t, "waiting on the mine for " + t.Glob.Replace("game:", "")); return false; }
+                    }
+                    var r = DigInto(m, t, t.Pos, dt, null);
+                    if (r != null) t.Pos = null;
+                    if (r == false) { Fail(clan, t, "can't pick up " + t.Glob.Replace("game:", "")); return false; }
+                    return null;
+                }
                 case "wood":
                 {
                     if (have + pack.Count(t.Glob) >= t.Qty) return true;
@@ -364,6 +375,9 @@ namespace Wyrmbond.Mod.Systems
             Fail(clan, t, "doesn't know how to get " + t.Glob);
             return false;
         }
+
+        static bool DropsMatch(Block b, string glob) =>
+            b.Drops != null && b.Drops.Any(d => d?.ResolvedItemstack != null && OrkPack.Matches(d.ResolvedItemstack, glob));
 
         BlockPos FindNear(BlockPos around, int r, System.Func<Block, bool> match)
         {
