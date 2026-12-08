@@ -6,7 +6,7 @@ namespace Wyrmbond.Mod
     /// <summary>Server config, ModConfig/wyrmbond.json. Entity codes are globs; check them with /wyrmbond scan.</summary>
     public class WyrmbondConfig
     {
-        public string ConfigVersion = "0.4.0";
+        public string ConfigVersion = "0.5.0";
 
         // ---- Which Fantasy Creatures entities we work with ----
         /// <summary>Hostile dragons that can be beaten, tamed and ridden, and that hold lairs.</summary>
@@ -106,6 +106,23 @@ namespace Wyrmbond.Mod
         public List<string> MineNeverDig = new() { "game:mantle*", "game:bedrock*" };
         /// <summary>Creatures (besides players) that orks take alive instead of killing, when their clan has a pen.</summary>
         public List<string> CaptureCodes = new() { "fantasycreatures:ork-*", "fantasycreatures:orc-*", "fantasycreatures:*goblin-*", "holyorder:*" };
+
+        // ---- Stage 3: forges ----
+        /// <summary>Ork smiths: knapping, clay forming, pit kilns, charcoal pits, casting at firepits, bloomeries. Needs EnableOrkClans.</summary>
+        public bool EnableForges = true;
+        /// <summary>Recipe methods ork smiths carry out (all on the game's own blocks).</summary>
+        public List<string> ForgeMethods = new() { "grid", "knap", "clayform", "kiln", "charcoal", "foundry", "bloomery" };
+        /// <summary>Item glob -> how orks get it: "wood" (fell a tree), "sticks" (strip leaves), "fiber" (cut grass with a knife), "pile" (only from the mine's piles).</summary>
+        public Dictionary<string, string> ForgeGatherItems = new()
+        {
+            { "game:log-*", "wood" }, { "game:stick", "sticks" }, { "game:drygrass", "fiber" },
+            { "game:stone-*", "pile" }, { "game:flint", "pile" }, { "game:clay-*", "pile" }, { "game:ore-*", "pile" }, { "game:nugget-*", "pile" },
+            { "game:soil-*", "pile" }, { "game:sand-*", "pile" }, { "game:gravel-*", "pile" }, { "game:rock-*", "pile" },
+        };
+        /// <summary>Seconds per voxel stroke when knapping or clay forming.</summary>
+        public float VoxelStrokeSeconds = 0.6f;
+        /// <summary>Give up waiting on a fire after this many seconds of tending it.</summary>
+        public float HearthGiveUpSeconds = 300;
 
         public float WorkSpeed = 0.03f;
         public float RaidSpeed = 0.04f;

@@ -8,7 +8,7 @@ using Wyrmbond.Mod.Systems;
 
 namespace Wyrmbond.Mod.Behaviors
 {
-    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul }
+    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul, Forge }
 
     /// <summary>
     /// Server-side, on Fantasy Creatures orks. Dormant until the ork belongs to a clan. Carries out one job at a time,
@@ -121,7 +121,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (sys == null || WyrmbondSystem.Config?.EnableOrkClans != true) { Finish(); return; }
 
             // Give up on a job that's taking far too long (blocked path, unreachable target).
-            if (entity.World.ElapsedMilliseconds - JobStartMs > 120000) { sys.JobFailed(this); Finish(); return; }
+            if (entity.World.ElapsedMilliseconds - JobStartMs > (Job == ClanJob.Forge ? 900000 : 120000)) { sys.JobFailed(this); Finish(); return; }
             if (TaskTargets.InCombat(entity) && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort) return; // fight first, work later
 
             sys.Work(this, step, ref workAccum);
@@ -129,6 +129,7 @@ namespace Wyrmbond.Mod.Behaviors
 
         public override void OnEntityDeath(DamageSource damageSourceForDeath)
         {
+            if (entity.Api.Side == EnumAppSide.Server) Crafting.OrkPack.Of(entity).Spill();
             var carried = entity.Api.Side == EnumAppSide.Server ? Carried : null;
             if (carried != null) entity.World.SpawnItemEntity(carried, entity.Pos.XYZ);
             Carried = null;

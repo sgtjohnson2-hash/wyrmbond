@@ -200,6 +200,7 @@ namespace Wyrmbond.Mod.Systems
             ManageRaid(clan, members);
             ScanStep(clan, rt);
             Stage2Tick(clan, rt, members);
+            Stage3Tick(clan, rt, members);
 
             // Hand out work, a few members per tick.
             int n = Math.Min(Math.Max(2, (int)(Cfg.ClanMembersPerTick * Factor)), members.Count);
@@ -775,6 +776,10 @@ namespace Wyrmbond.Mod.Systems
                     WorkHaul(m, clan, dt, ref accum);
                     return;
 
+                case ClanJob.Forge:
+                    WorkForge(m, clan, dt);
+                    return;
+
                 case ClanJob.Home:
                     if (Reach(m, camp, 6, speed)) m.Finish();
                     return;
@@ -985,7 +990,7 @@ namespace Wyrmbond.Mod.Systems
                 sb.AppendLine($"#{c.Id} {c.Name}: {c.Bodied.Count} bodied + {c.OffScreen} off-screen, food {c.Food:0}, bloodlust {c.Bloodlust:0}, born {c.Born}, died {c.Died}, kills {c.Kills}, " +
                     $"land r={ClanRules.TerritoryRadius(c, S):0} at {c.X:0} {c.Y:0} {c.Z:0}" +
                     (c.AtWarWith != 0 ? $", at war with #{c.AtWarWith}" : "") + (c.RaidTargetClan > 0 ? $", raiding #{c.RaidTargetClan}" : c.RaidTargetClan == -1 ? $", raiding Holy Order land at {c.RaidX:0} {c.RaidZ:0}" : "") +
-                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c));
+                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c) + DescribeStage3(c));
             }
             return sb.ToString();
         }

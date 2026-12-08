@@ -25,6 +25,7 @@ namespace Wyrmbond.Mod.Systems
         partial class ClanRuntime
         {
             public List<BlockPos> MineQueue = new();
+            public bool MineTierBlocked;
             public double MineRadiusSeen = -1;
             public int MineQueueLayer = -1;
             public double LastPenCheckMs = -1e9;
@@ -39,6 +40,7 @@ namespace Wyrmbond.Mod.Systems
             {
                 rt.LastPenCheckMs = NowMs;
                 clan.PenReady = PenBuilt(clan, rt);
+                UpdatePickTier(clan, members);
             }
             if (cfg.EnableMines && !clan.MineOpen && clan.Population >= S.MineAtPopulation) OpenMine(clan);
 
@@ -120,6 +122,8 @@ namespace Wyrmbond.Mod.Systems
                     if (clan.MineLayer > maxDepth || clan.MineTopY - clan.MineLayer <= 3) return false; // as deep as it goes for now
                     rt.MineQueue = MineLayerTargets(clan, rt, clan.MineLayer, radius);
                     rt.MineQueueLayer = clan.MineLayer;
+                    // Rock the clan can't cut yet holds the pit at this layer until someone forges a better pickaxe.
+                    if (rt.MineQueue.Count == 0 && rt.MineTierBlocked) return false;
                     if (rt.MineQueue.Count == 0) { clan.MineLayer++; continue; }
                 }
                 var dp = digger.Pos;
@@ -135,13 +139,19 @@ namespace Wyrmbond.Mod.Systems
         {
             var ba = sapi.World.BlockAccessor;
             var list = new List<BlockPos>();
+            rt.MineTierBlocked = false;
             int y = clan.MineTopY - layer;
             // Two blocks per layer cell height-wise would make walls too steep; one block per layer keeps the steps walkable.
             foreach (var (dx, dz) in MinePlanner.Layer(layer, radius))
             {
                 var p = new BlockPos(clan.MineX + dx, y, clan.MineZ + dz, clan.Dimension);
                 if (rt.Failed.Contains(p.Key())) continue;
-                if (!Diggable(clan, p, ba)) continue;
+                if (!Diggable(clan, p, ba))
+                {
+                    var b = ba.GetBlock(p);
+                    if (b.Id != 0 && b.GetRequiredMiningTier(sapi.World, p) > clan.PickTier) rt.MineTierBlocked = true;
+                    continue;
+                }
                 list.Add(p);
             }
             return list;
@@ -158,8 +168,20 @@ namespace Wyrmbond.Mod.Systems
             foreach (var f in BlockFacing.ALLFACES)
                 if (f != BlockFacing.DOWN && ba.GetBlock(p.AddCopy(f), BlockLayersAccess.Fluid).IsLiquid()) return false;
             if (InOrderLand(p.X, p.Z, p.dimension)) return false;
+            // Only what the clan's best pickaxe can break (bare hands and stone tools break tier 0 only).
+            if (b.GetRequiredMiningTier(sapi.World, p) > clan.PickTier) return false;
             if (!Cfg.OrksIgnoreOwnership && sapi.World.Claims.Get(p)?.Length > 0) return false;
             return true;
+        }
+
+        /// <summary>The best pickaxe tier the clan owns, on its piles or in its orks' packs.</summary>
+        void UpdatePickTier(ClanState clan, List<Entity> members)
+        {
+            int best = 0;
+            void Look(ItemStack st) { if (st?.Collectible?.Tool == EnumTool.Pickaxe) best = Math.Max(best, st.Collectible.ToolTier); }
+            foreach (var a in clan.Piles) Look(Piles.Contents(sapi.World, new BlockPos(a[0], a[1], a[2], clan.Dimension), out _));
+            foreach (var e in members) foreach (var st in Crafting.OrkPack.Of(e).All()) Look(st);
+            clan.PickTier = best;
         }
 
         bool IsStockItem(ItemStack s) => s?.Collectible?.Code != null && Glob.MatchAny(Cfg.MineKeepItems, s.Collectible.Code.ToString());
@@ -171,12 +193,27 @@ namespace Wyrmbond.Mod.Systems
             var p = m.WorkPos;
             var b = ba.GetBlock(p);
             if (b.Id == 0 || b.IsLiquid()) { m.Finish(); return; }
+            int needTier = b.GetRequiredMiningTier(sapi.World, p);
+            var (tool, speed, tier) = BestTool(e, b);
+            if (needTier > tier)
+            {
+                // Go get a pickaxe from the piles (or from whoever carries one) before cutting rock.
+                if (needTier > clan.PickTier) { m.Finish(); return; }
+                var got = Fetch(m, clan, "game:pickaxe-*", 1);
+                if (got == false || got == true && BestTool(e, b).tier < needTier) { m.Finish(); }
+                return;
+            }
             if (!Reach(m, Center(p), 2.6, Cfg.WorkSpeed)) return;
             Face(e, p);
             Swing(e);
             accum += dt;
-            if (accum < MinePlanner.DigSeconds(b.Resistance, S) || !TakeToken()) return;
+            if (accum < MinePlanner.DigSeconds(b.Resistance, S) / Math.Max(1, speed) || !TakeToken()) return;
             if (!Diggable(clan, p, ba)) { m.Finish(); return; }
+            if (tool?.Itemstack != null && tool.Itemstack.Collectible.GetMaxDurability(tool.Itemstack) > 0)
+            {
+                tool.Itemstack.Collectible.DamageItem(sapi.World, e, tool, 1);
+                Crafting.OrkPack.Of(e).Save();
+            }
 
             LogOwnership(clan, p, b);
             var drops = new List<ItemStack>();

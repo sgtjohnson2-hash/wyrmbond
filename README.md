@@ -77,7 +77,8 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 - At 10 members a clan opens a pit 26 blocks north of its totem.
 - The pit is a terraced open cut. Each layer down is one block narrower, so orks can walk down the steps.
 - Its radius grows with the clan (4 + 2 per square root of members) with no limit, and it goes as deep as it is wide. Every time it widens, the orks cut the new ring from the top down, so it keeps stripping the land around it.
-- Every block is dug by an ork, or a collared ork slave, standing next to it with bare hands. Harder blocks take longer (2.5 s per point of resistance). Every block counts against the shared block budget (`OrkBlockChangesPerSecond`, scaled by the load governor).
+- Every block is dug by an ork, or a collared ork slave, standing next to it with the best tool it carries. Harder blocks take longer (2.5 s per point of resistance, divided by the tool's mining speed), and tools wear out as they're used.
+- **Pick tier (0.5.0)**: the pit only cuts blocks the clan's best pickaxe can break, judged by the game's own mining tiers. Bare hands get soil, sand, gravel and loose stones only. When the pit reaches rock it stops at that layer until the forge makes a pickaxe good enough. A miner who needs a pickaxe walks to the stockpile (or to the ork carrying it) to get it first. Before 0.5.0, orks cut rock bare-handed, which was a cheat. Every block counts against the shared block budget (`OrkBlockChangesPerSecond`, scaled by the load governor).
 - Each block dug is one load, and the digger carries it. Finds (ore, nuggets, gems, crystals, coal, clay, flint, sulfur and the like, see `MineKeepItems`) go to the **camp stockpile**. Rubble goes to the **spoil heap**. Nothing is deleted.
 - **Stockpile**: real vanilla ground piles (the same piles a player makes with sneak + right-click) on cells inside the camp, in rows with walkways, spiralling out as it fills. Blocks the game can't pile are set down as blocks. Items with no pile form in the game are laid on the ground there, and the server's normal item despawn applies to them. `/wyrmbond clans` counts what is really on the piles.
 - **Spoil heap**: east of the pit, past its rim. Soil, sand and gravel are placed back as blocks, building a mound, lowest spot first. Loose stones go into piles around its foot. Once a mound is 6 blocks high, the next heap starts 12 blocks further out. As the pit widens it will eat old heaps, and those loads get dug and hauled again.
@@ -98,6 +99,26 @@ Wild Fantasy Creatures orks turn into a faction that grows on its own. **One swi
 - A captive player who gets out of the pen and is seen by an adult ork within 20 blocks is attacked again, then beaten down and dragged back. A player who gets past the clan's land (plus 8 blocks) is free. A player who dies respawns free.
 - Any other player can free a captive by sneak + right-clicking with an empty hand, if no adult ork of that clan is within 8 blocks.
 - Holy Order men get the agreed attributes (`wyrmbondCaptiveOf`, `wyrmbondPen`); holyorder decides how they act. Removing both attributes frees a captive.
+
+### Ork clans stage 3: forges (`EnableForges`, on by default)
+At 6 members a clan starts a forge yard 20 blocks west of its totem. It plans what it needs from the server's real recipes and its smiths make each thing step by step on the game's own blocks. Nothing is simulated and no input is paid in place of the work. The code is adapted from the Holy Order's smiths (same author), so both factions craft the same way.
+
+- **What it wants**, in order: knives, axes, pickaxes and shovels (3 of each per 10 members), then a firestarter, then 2 ingots per member of every metal it has ore for. None of these numbers is capped.
+- **Planning**: a backward-chaining planner over the game's recipes (grid, knapping, clay forming, pit kiln, charcoal pit, crucible casting, alloys and the bloomery), filtered by `ForgeMethods`. It replans every 30 s once a plan is done or fails. `/wyrmbond clans` shows what it's working on or what it's missing.
+- **Smiths**: a quarter of the idle adults (`SmithShare`). A smith fetches each input from the stockpile or from another ork carrying it, in a pack of 10 slots that is saved with the ork and spills on death.
+- **Gathering**: firewood from logs the clan fells, sticks from leaves, dry grass from tall grass cut with a knife (bare hands get none, as for a player), and stone, flint, clay, ore and nuggets only from what the mine has put on the stockpile. If the mine hasn't found something, the plan waits.
+- **Knapping**: two stones; a knapping surface is set beside the smith and the stone is knapped away voxel by voxel to the recipe.
+- **Clay forming**: a clay form is set down and shaped voxel by voxel, adding clay as needed.
+- **Pit kiln**: dug one deep, the pots laid in, then dry grass, sticks and firewood stage by stage, then lit with a firestarter held until it catches. The kiln burns for its real time and a smith opens it after.
+- **Charcoal**: a pit two deep filled with firewood, a firepit built on top and turned into a charcoal pit, lit, and sealed with earth. It burns its full time; the charcoal is dug out after.
+- **Casting**: a firepit (1 per 8 members, from dry grass and firewood) with a crucible of ore and charcoal fuel, kept burning. When the metal melts it's poured into an ingot or tool mold set beside it, left to harden, and broken out. Molds are reused unless they shatter.
+- **Bloomery**: a bloomery and chimney are set down, iron ore and charcoal go in, it's lit and left for its real burn time, then broken open for the bloom and set back up.
+- Everything made goes onto the stockpile. Tools are taken from there by miners and smiths.
+
+**Honest limits (not yet tested in game)**
+- A new clan can only start if its pit finds gravel (for flint) or loose stones. With no flint or stone, it can't knap its first tools and the forge waits. Copper for the first pickaxe has to come from loose ore or nuggets the pit digs up; until then the pit stops at rock.
+- Charcoal yield in the planner is a guess (6 per pit of 37 firewood). The game decides the real yield.
+- Smithing on an anvil (iron tools from blooms) isn't done yet. Iron ingots come only from blooms, which need an anvil to work; for now the clan stores the blooms.
 
 ### Dragon minds, mates, eggs and young — `EnableDragonMinds`, `EnableDragonBreeding`, both on by default
 Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copied from Fantasy Creatures).
