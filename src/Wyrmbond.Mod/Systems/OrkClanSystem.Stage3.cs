@@ -64,6 +64,8 @@ namespace Wyrmbond.Mod.Systems
             public int NextTaskId;
             public string ForgeNote, ForgeWhy;
             public HashSet<string> SurfaceFinds;
+            /// <summary>Gather targets a smith couldn't reach, and when; skipped for 10 minutes, then tried again.</summary>
+            public Dictionary<long, double> ForgeSkip = new();
             public double SurfaceSurveyMs = -1e9;
         }
 
@@ -78,7 +80,7 @@ namespace Wyrmbond.Mod.Systems
                 {
                     t.Worker = 0;
                     // A gather target its smith gave up on (couldn't reach it) isn't tried again.
-                    if (t.Kind == "gather" && t.Pos != null) { rt.Failed.Add(t.Pos.Key()); t.Pos = null; }
+                    if (t.Kind == "gather") t.Pos = null; // the next smith picks its own target
                 }
 
             // Fires that have burned out wait to be opened.
@@ -397,7 +399,7 @@ namespace Wyrmbond.Mod.Systems
                     if (t.Pos == null || sapi.World.BlockAccessor.GetBlock(t.Pos).Id == 0)
                     {
                         var around = new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension);
-                        t.Pos = FindNear(around, S.SurfaceGatherRadius, b => b.Code.Path.StartsWith("loose") && DropsMatch(b, t.Glob), Rt(clan).Failed);
+                        t.Pos = FindNear(around, S.SurfaceGatherRadius, b => b.Code.Path.StartsWith("loose") && DropsMatch(b, t.Glob), Skip(clan));
                         if (t.Pos == null) { Fail(clan, t, "waiting on the mine for " + t.Glob.Replace("game:", "")); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, null);
@@ -426,8 +428,8 @@ namespace Wyrmbond.Mod.Systems
                         // Low leaves only (bushes, the lowest branches): crowns are out of an ork's reach.
                         // Blocks whose drops include sticks (branchy leaves, bushes, loose sticks) first; any low leaves otherwise.
                         var at = new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension);
-                        t.Pos = FindNear(at, S.SurfaceGatherRadius, b => (b.BlockMaterial == EnumBlockMaterial.Leaves || b.Code.Path.StartsWith("loose")) && DropsMatch(b, t.Glob), Rt(clan).Failed, LowEnough)
-                            ?? FindNear(at, S.SurfaceGatherRadius, b => b.BlockMaterial == EnumBlockMaterial.Leaves, Rt(clan).Failed, LowEnough);
+                        t.Pos = FindNear(at, S.SurfaceGatherRadius, b => (b.BlockMaterial == EnumBlockMaterial.Leaves || b.Code.Path.StartsWith("loose")) && DropsMatch(b, t.Glob), Skip(clan), LowEnough)
+                            ?? FindNear(at, S.SurfaceGatherRadius, b => b.BlockMaterial == EnumBlockMaterial.Leaves, Skip(clan), LowEnough);
                         if (t.Pos == null) { Fail(clan, t, "no leaves for sticks"); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, null);
@@ -447,7 +449,7 @@ namespace Wyrmbond.Mod.Systems
                     }
                     if (t.Pos == null)
                     {
-                        t.Pos = FindNear(m.entity.Pos.AsBlockPos, 24, b => b.Code.Path.StartsWith("tallgrass-"), Rt(clan).Failed);
+                        t.Pos = FindNear(m.entity.Pos.AsBlockPos, 24, b => b.Code.Path.StartsWith("tallgrass-"), Skip(clan));
                         if (t.Pos == null) { Fail(clan, t, "no tall grass"); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, EnumTool.Knife);
@@ -458,6 +460,13 @@ namespace Wyrmbond.Mod.Systems
             }
             Fail(clan, t, "doesn't know how to get " + t.Glob);
             return false;
+        }
+
+        HashSet<long> Skip(ClanState clan)
+        {
+            var rt = Rt(clan);
+            foreach (var k in rt.ForgeSkip.Where(kv => NowMs - kv.Value > 600000).Select(kv => kv.Key).ToList()) rt.ForgeSkip.Remove(k);
+            return new HashSet<long>(rt.ForgeSkip.Keys);
         }
 
         static bool DropsMatch(Block b, string glob) =>
@@ -522,7 +531,7 @@ namespace Wyrmbond.Mod.Systems
                 if (NowMs - t.TargetSince > 40000)
                 {
                     var wc = Get(m.WorkClanId);
-                    Rt(wc).Failed.Add(pos.Key()); t.TargetSince = 0;
+                    Rt(wc).ForgeSkip[pos.Key()] = NowMs; t.TargetSince = 0;
                     Fail(wc, t, $"couldn't reach {b.Code.Path} at {pos.X} {pos.Y} {pos.Z} in 40 s (stood {Math.Sqrt(pos.DistanceSqTo(m.entity.Pos.X, m.entity.Pos.Y, m.entity.Pos.Z)):0} m off)");
                     return false;
                 }

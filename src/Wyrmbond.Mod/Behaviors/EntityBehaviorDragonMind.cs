@@ -377,6 +377,7 @@ namespace Wyrmbond.Mod.Behaviors
         // ---------------- ticking ----------------
         public override void OnGameTick(float dt)
         {
+            if (sapi != null && unstickTo != null) FlyHome();
             if (capi != null)
             {
                 if (!IsYoung) return;
@@ -506,7 +507,22 @@ namespace Wyrmbond.Mod.Behaviors
                 entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(prey.Pos.XYZ, 0.05f, 3, 6, vetoAttack: false, reason: "hunt", pathfind: false);
         }
 
-        Vec3d stillAt; double stillSinceMs;
+        Vec3d stillAt, unstickTo; double stillSinceMs, unstickUntilMs;
+
+        /// <summary>
+        /// For a dragon that ignores the walk order (a Fantasy Creatures flyer hanging in the air): it flies home under its
+        /// own motion for up to 30 s, at a dragon's ordinary flying pace. No teleport.
+        /// </summary>
+        void FlyHome()
+        {
+            if (unstickTo == null) return;
+            if (entity.World.ElapsedMilliseconds > unstickUntilMs || TaskTargets.InCombat(entity)) { unstickTo = null; return; }
+            var d = unstickTo.SubCopy(entity.Pos.XYZ);
+            double len = d.Length();
+            if (len < 4) { unstickTo = null; return; }
+            double v = 0.06; // blocks per tick (about 1.8 blocks/s)
+            entity.Pos.Motion.Set(d.X / len * v, Math.Clamp(d.Y / len * v, -0.08, 0.08), d.Z / len * v);
+        }
 
         /// <summary>
         /// A dragon that hasn't moved a block in 3 minutes with nothing to do (Fantasy Creatures' flyers can hang in the air
@@ -529,6 +545,7 @@ namespace Wyrmbond.Mod.Behaviors
                 int gy = entity.World.BlockAccessor.GetRainMapHeightAt((int)p.X, (int)p.Z);
                 home = new Vec3d(p.X, gy + 1, p.Z);
             }
+            unstickTo = home; unstickUntilMs = now + 30000;
             sapi.Logger.Notification("[wyrmbond] {0} had hung still at {1:0} {2:0} {3:0} for 3 minutes ({4}); heading for {5:0} {6:0} {7:0}", Name, p.X, p.Y, p.Z, entity.Code.Path, home.X, home.Y, home.Z);
             entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(home, 0.04f, 4, 30, vetoAttack: false, reason: "unstick", pathfind: false);
         }
