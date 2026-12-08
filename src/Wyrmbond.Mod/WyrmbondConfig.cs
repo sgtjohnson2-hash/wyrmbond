@@ -6,7 +6,7 @@ namespace Wyrmbond.Mod
     /// <summary>Server config, ModConfig/wyrmbond.json. Entity codes are globs; check them with /wyrmbond scan.</summary>
     public class WyrmbondConfig
     {
-        public string ConfigVersion = "0.5.0";
+        public string ConfigVersion = "0.5.2";
 
         // ---- Which Fantasy Creatures entities we work with ----
         /// <summary>Hostile dragons that can be beaten, tamed and ridden, and that hold lairs.</summary>
@@ -123,6 +123,20 @@ namespace Wyrmbond.Mod
         public float VoxelStrokeSeconds = 0.6f;
         /// <summary>Give up waiting on a fire after this many seconds of tending it.</summary>
         public float HearthGiveUpSeconds = 300;
+
+        // ---- A world that lives with no players online ----
+        /// <summary>
+        /// Ork clans and dragon lairs keep living when no player is near: their chunks stay loaded and they and the creatures
+        /// around them keep being simulated (vanilla freezes everything out of a player's range). Also switches the server's
+        /// PassTimeWhenEmpty on in memory. Off = vanilla: they only live while a player is near.
+        /// </summary>
+        public bool KeepWorldAlive = true;
+        /// <summary>Chunk columns (radius) kept loaded around every clansman and lair dragon. Camps also hold their mine and forge yard.</summary>
+        public int KeepLoadedRadius = 1;
+        /// <summary>Real seconds a column we no longer need stays loaded before it's let go.</summary>
+        public double KeepLoadedIdleSeconds = 300;
+        /// <summary>Creatures within this many blocks of a clansman or lair dragon are kept simulated too (prey, enemies).</summary>
+        public int WakeRadius = 32;
 
         public float WorkSpeed = 0.03f;
         public float RaidSpeed = 0.04f;

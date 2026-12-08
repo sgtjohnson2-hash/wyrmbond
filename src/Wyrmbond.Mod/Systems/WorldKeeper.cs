@@ -1,0 +1,211 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using Newtonsoft.Json;
+using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
+using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
+
+namespace Wyrmbond.Mod.Systems
+{
+    /// <summary>
+    /// Keeps ork clans and dragon lairs living while no player is near (Bill: the world should live without players).
+    /// Vintage Story only keeps chunks loaded near players and only runs a creature's AI and physics while a player is
+    /// within its simulation range. So, like the Holy Order (0.8.17+):
+    /// 1. chunk columns around every clan camp (wide enough for its mine and forge yard), every bodied clansman and every
+    ///    lair are force-loaded; columns nobody of ours needed for 5 real minutes are let go, unless a player is near;
+    /// 2. the clansmen, lair dragons and every creature near them are kept Active and physics-tracked (a Harmony patch
+    ///    on Entity.AlwaysActive and PhysicsManager.UpdateTrackedEntityState, the same two spots the Holy Order patches).
+    /// Harmony is reached by reflection (the game ships it), so there is no build dependency.
+    /// Nothing is given or skipped: the creatures just keep being simulated as if a player stood there.
+    /// All of it runs inside the shared load governor: under load the refresh slows down.
+    /// </summary>
+    public class WorldKeeper
+    {
+        const string SaveKey = "wyrmbond-forced";
+        readonly ICoreServerAPI sapi;
+        readonly Func<WyrmbondConfig> cfg;
+        readonly Dictionary<long, double> forced = new();
+        static HashSet<long> awake = new();
+        static object harmony;
+        static Type harmonyType;
+        double lastWake, lastLoad, lastRelease;
+        public string Status = "off";
+
+        public WorldKeeper(ICoreServerAPI api, Func<WyrmbondConfig> cfg)
+        {
+            sapi = api;
+            this.cfg = cfg;
+            if (cfg().KeepWorldAlive) Install();
+            var data = api.WorldManager.SaveGame.GetData(SaveKey);
+            if (data != null && cfg().KeepLoadedRadius > 0)
+                foreach (var key in JsonConvert.DeserializeObject<long[]>(Encoding.UTF8.GetString(data)) ?? Array.Empty<long>())
+                    if (forced.TryAdd(key, Now))
+                        api.WorldManager.LoadChunkColumnPriority((int)(key >> 32), (int)(uint)key, new ChunkLoadOptions { KeepLoaded = true });
+            api.Event.GameWorldSave += () => api.WorldManager.SaveGame.StoreData(SaveKey, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(forced.Keys.ToArray())));
+            api.Event.RegisterGameTickListener(Tick, 1000, 1300);
+        }
+
+        double Now => sapi.World.ElapsedMilliseconds / 1000.0;
+        LoadGovernor Gov => WyrmbondSystem.Instance?.Governor;
+
+        // ---------------- Harmony, by reflection ----------------
+        void Install()
+        {
+            if (harmony != null) return;
+            try
+            {
+                harmonyType = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("HarmonyLib.Harmony", false)).FirstOrDefault(t => t != null);
+                var hmType = harmonyType?.Assembly.GetType("HarmonyLib.HarmonyMethod");
+                if (harmonyType == null || hmType == null) { Status = "Harmony not found: creatures freeze when no player is near"; sapi.Logger.Warning("[wyrmbond] " + Status); return; }
+                harmony = Activator.CreateInstance(harmonyType, "wyrmbond.keeper");
+                var patch = harmonyType.GetMethods().FirstOrDefault(m => m.Name == "Patch" && m.GetParameters().FirstOrDefault()?.ParameterType == typeof(MethodBase));
+                object Hm(string name) => Activator.CreateInstance(hmType, typeof(WorldKeeper).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic));
+                void Patch(MethodBase original, string postfix)
+                {
+                    var ps = patch.GetParameters();
+                    var args = new object[ps.Length];
+                    for (int i = 0; i < ps.Length; i++) args[i] = ps[i].HasDefaultValue ? ps[i].DefaultValue : null;
+                    args[0] = original;
+                    args[Array.FindIndex(ps, p => p.Name == "postfix")] = Hm(postfix);
+                    patch.Invoke(harmony, args);
+                }
+                Patch(typeof(Entity).GetProperty(nameof(Entity.AlwaysActive)).GetGetMethod(), nameof(AlwaysActivePostfix));
+                var phys = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Vintagestory.Server.PhysicsManager", false)).FirstOrDefault(t => t != null);
+                var track = phys?.GetMethod("UpdateTrackedEntityState", BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (track != null) Patch(track, nameof(TrackPostfix));
+                else sapi.Logger.Warning("[wyrmbond] PhysicsManager.UpdateTrackedEntityState not found: far-off orks will think but not move.");
+                Status = "on";
+                sapi.Logger.Notification("[wyrmbond] Ork clans and dragon lairs keep living when no player is near (KeepWorldAlive).");
+            }
+            catch (Exception e) { Status = "failed: " + e.Message; sapi.Logger.Error("[wyrmbond] Could not keep creatures awake: {0}", e); }
+        }
+
+        public static void Uninstall()
+        {
+            try { harmonyType?.GetMethod("UnpatchAll", new[] { typeof(string) })?.Invoke(harmony, new object[] { "wyrmbond.keeper" }); } catch { }
+            harmony = null; awake = new();
+        }
+
+        static void AlwaysActivePostfix(Entity __instance, ref bool __result)
+        {
+            if (!__result && awake.Contains(__instance.EntityId)) __result = true;
+        }
+
+        static void TrackPostfix(Entity __0)
+        {
+            if (__0 != null && __0.IsTracked == 0 && awake.Contains(__0.EntityId)) __0.IsTracked = 1;
+        }
+
+        // ---------------- ticking ----------------
+        void Tick(float dt)
+        {
+            var c = cfg();
+            var mod = WyrmbondSystem.Instance;
+            if (mod == null || !c.KeepWorldAlive) { if (awake.Count > 0) awake = new(); return; }
+            double now = Now;
+            double factor = Gov?.Factor ?? 1;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            // Who we keep alive: bodied clansmen and their captives, lair dragons, dragons with eggs or young about.
+            var anchors = new List<Entity>();
+            var points = new List<(Vec3d at, int radius)>();
+            int cs = GlobalConstants.ChunkSize;
+            if (mod.Clans != null)
+                foreach (var clan in mod.Clans.Clans)
+                {
+                    foreach (var id in clan.Bodied) { var e = sapi.World.GetEntityById(id); if (e != null && e.Alive) anchors.Add(e); }
+                    foreach (var key in clan.Captives) if (key.StartsWith("e:") && long.TryParse(key.Substring(2), out long cid)) { var e = sapi.World.GetEntityById(cid); if (e != null && e.Alive && e is not EntityPlayer) anchors.Add(e); }
+                    // The camp, its mine and its forge yard.
+                    double reach = Math.Max(48, c.Clans.MineOffset + Wyrmbond.Core.MinePlanner.Radius(clan.Population, c.Clans) + 8);
+                    points.Add((new Vec3d(clan.X, clan.Y, clan.Z), (int)Math.Ceiling(reach / cs)));
+                }
+            if (mod.Lairs != null)
+                foreach (var l in mod.Lairs.Lairs)
+                {
+                    points.Add((new Vec3d(l.X, l.Y, l.Z), 1));
+                    var e = sapi.World.GetEntityById(l.EntityId);
+                    if (e != null && e.Alive) anchors.Add(e);
+                }
+            foreach (var e in sapi.World.LoadedEntities.Values)
+                if (e.Alive && e.WatchedAttributes.HasAttribute("wyrmbondMind") && (e.WatchedAttributes.HasAttribute("wyrmbondLair") || e.WatchedAttributes.HasAttribute("wyrmbondYoung")))
+                    anchors.Add(e);
+
+            // Wake them and what's around them (prey, enemies, captives), every second, slower under load.
+            if (now - lastWake >= 1 / Math.Max(0.2, factor))
+            {
+                lastWake = now;
+                var next = new HashSet<long>();
+                int r = c.WakeRadius;
+                foreach (var a in anchors)
+                {
+                    next.Add(a.EntityId);
+                    Wake(a);
+                    foreach (var e in sapi.World.GetEntitiesAround(a.Pos.XYZ, r, r, x => x.Alive && x is EntityAgent && x is not EntityPlayer))
+                        if (next.Add(e.EntityId)) Wake(e);
+                }
+                awake = next;
+            }
+
+            // Chunks: every 10 s, wider rings around camps and lairs, the configured radius around each member.
+            if (c.KeepLoadedRadius > 0 && now - lastLoad >= 10)
+            {
+                lastLoad = now;
+                foreach (var (at, radius) in points) KeepLoaded(at, Math.Max(radius, c.KeepLoadedRadius));
+                foreach (var a in anchors) KeepLoaded(a.Pos.XYZ, c.KeepLoadedRadius);
+            }
+            if (now - lastRelease >= 30) { lastRelease = now; Release(now); }
+            Status = $"on: {awake.Count} creatures awake, {forced.Count} chunk columns held";
+            Gov?.Spent(sw.Elapsed.TotalMilliseconds);
+        }
+
+        static void Wake(Entity e)
+        {
+            if (e.State != EnumEntityState.Active) e.State = EnumEntityState.Active;
+            if (e.IsTracked == 0) e.IsTracked = 1;
+        }
+
+        void KeepLoaded(Vec3d at, int r)
+        {
+            int cs = GlobalConstants.ChunkSize, cx = (int)Math.Floor(at.X / cs), cz = (int)Math.Floor(at.Z / cs);
+            double now = Now;
+            for (int dx = -r; dx <= r; dx++)
+                for (int dz = -r; dz <= r; dz++)
+                {
+                    long key = ((long)(cx + dx) << 32) | (uint)(cz + dz);
+                    bool had = forced.ContainsKey(key);
+                    forced[key] = now;
+                    if (!had) sapi.WorldManager.LoadChunkColumnPriority(cx + dx, cz + dz, new ChunkLoadOptions { KeepLoaded = true });
+                }
+        }
+
+        /// <summary>Lets go of columns we haven't needed for 5 real minutes, unless a player is near them.</summary>
+        void Release(double now)
+        {
+            int cs = GlobalConstants.ChunkSize;
+            var players = sapi.World.AllOnlinePlayers.Where(p => p.Entity != null).Select(p => ((int)p.Entity.Pos.X / cs, (int)p.Entity.Pos.Z / cs)).ToList();
+            foreach (var (key, t) in forced.ToList())
+            {
+                if (now - t < cfg().KeepLoadedIdleSeconds) continue;
+                int cx = (int)(key >> 32), cz = (int)(uint)key;
+                if (players.Any(p => Math.Abs(p.Item1 - cx) <= 12 && Math.Abs(p.Item2 - cz) <= 12)) continue;
+                forced.Remove(key);
+                sapi.WorldManager.UnloadChunkColumn(cx, cz);
+            }
+        }
+
+        /// <summary>Force-loads the columns around a spot and calls back once they're in (for /wyrmbond testsite from the console).</summary>
+        public void LoadThen(Vec3d at, int r, Action then)
+        {
+            int cs = GlobalConstants.ChunkSize, cx = (int)Math.Floor(at.X / cs), cz = (int)Math.Floor(at.Z / cs);
+            for (int dx = -r; dx <= r; dx++)
+                for (int dz = -r; dz <= r; dz++)
+                    forced[((long)(cx + dx) << 32) | (uint)(cz + dz)] = Now;
+            sapi.WorldManager.LoadChunkColumnPriority(cx - r, cz - r, cx + r, cz + r, new ChunkLoadOptions { KeepLoaded = true, OnLoaded = then });
+        }
+    }
+}

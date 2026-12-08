@@ -149,7 +149,14 @@ Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copi
 
 ## Commands
 
-**Nothing happens with no player online.** The game only spawns creatures near players and only runs a creature's AI while a player is within 128 blocks (its simulation range), so a server with nobody on shows no lairs, minds or warbands. Clan bookkeeping (births, off-screen members) still ticks. To test fast, stand somewhere open and run `/wyrmbond testsite [orks] [dragon]` (admin, testing only): it spawns that many Fantasy Creatures orks 20 blocks east (default 8) and founds a clan from them, plus one wild dragon 40 blocks west that claims a lair. If it says no type matches, run `/wyrmbond scan` and fix the codes in `ModConfig/wyrmbond.json`.
+**A world that lives with no players online (`KeepWorldAlive`, on by default, 0.5.2).** Vanilla Vintage Story only keeps chunks loaded near players and only runs a creature's AI and physics while a player is within 128 blocks. With `KeepWorldAlive` on, Wyrmbond does what the Holy Order does since 0.8.17:
+- It keeps chunk columns loaded around every clan camp (wide enough to take in the mine and the forge yard), every bodied clansman and every dragon lair. It lets a column go once none of ours has needed it for 5 real minutes (`KeepLoadedIdleSeconds`), unless a player is near. Held columns are saved and loaded again after a restart.
+- It keeps clansmen, their captives, lair dragons, dragons with eggs or young, and every creature within 32 blocks of them (`WakeRadius`) simulated. It does this with the same two Harmony patches the Holy Order uses, reached by reflection.
+- It switches the server's `PassTimeWhenEmpty` on in memory, so time runs with nobody online.
+- The refresh slows down under load, through the shared governor. `/wyrmbond clans` shows how many creatures are awake and how many columns are held.
+- What it can't do: the game still only *spawns* wild creatures near players. So a world that has never had a player near Fantasy Creatures orks has no clans to keep alive. Clans that were founded while someone was around keep going, and so do their births.
+
+To test without waiting for natural spawns, run `/wyrmbond testsite [orks] [dragon] [x] [z]` (admin, testing only). It spawns that many Fantasy Creatures orks (default 8) and founds a clan from them, plus one wild dragon that claims a lair. In game, it puts them next to you. From the server console it uses absolute block coordinates `x z`, or the world spawn if you give none: it loads the chunks first and writes the result to the server log. If it says no type matches, run `/wyrmbond scan` and fix the codes in `ModConfig/wyrmbond.json`.
 - `/wyrmbond scan` (admin): lists every Fantasy Creatures entity code loaded and what Wyrmbond added to each. **Run this first on the server.** Our default code globs come from Fantasy Creatures 0.7.2's files. If 0.8.3 renamed anything, fix the globs in the config.
 - `/wyrmbond lairs` (admin), `/wyrmbond bands` (admin), `/wyrmbond minds` (admin)
 - `/wyrmbond dragons`: lists your loaded bonded dragons.
