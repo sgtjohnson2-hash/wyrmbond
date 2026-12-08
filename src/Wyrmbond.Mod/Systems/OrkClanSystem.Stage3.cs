@@ -383,7 +383,8 @@ namespace Wyrmbond.Mod.Systems
                     }
                     var r = DigInto(m, t, t.Pos, dt, null);
                     if (r != null) t.Pos = null;
-                    if (++t.Made > 200) { Fail(clan, t, "can't pick up enough " + t.Glob.Replace("game:", "")); return false; }
+                    // Counts blocks broken (or given up), not ticks: before 0.5.10 every tick counted and the step failed in seconds.
+                    if (r != null && ++t.Made > 200) { Fail(clan, t, "can't pick up enough " + t.Glob.Replace("game:", "")); return false; }
                     return null;
                 }
                 case "wood":
@@ -404,12 +405,15 @@ namespace Wyrmbond.Mod.Systems
                     if (t.Pos == null)
                     {
                         // Low leaves only (bushes, the lowest branches): crowns are out of an ork's reach.
-                        t.Pos = FindNear(new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension), S.SurfaceGatherRadius, b => b.BlockMaterial == EnumBlockMaterial.Leaves, Rt(clan).Failed, LowEnough);
+                        // Blocks whose drops include sticks (branchy leaves, bushes, loose sticks) first; any low leaves otherwise.
+                        var at = new BlockPos((int)clan.X, (int)clan.Y, (int)clan.Z, clan.Dimension);
+                        t.Pos = FindNear(at, S.SurfaceGatherRadius, b => (b.BlockMaterial == EnumBlockMaterial.Leaves || b.Code.Path.StartsWith("loose")) && DropsMatch(b, t.Glob), Rt(clan).Failed, LowEnough)
+                            ?? FindNear(at, S.SurfaceGatherRadius, b => b.BlockMaterial == EnumBlockMaterial.Leaves, Rt(clan).Failed, LowEnough);
                         if (t.Pos == null) { Fail(clan, t, "no leaves for sticks"); return false; }
                     }
                     var r = DigInto(m, t, t.Pos, dt, null);
                     if (r != null) t.Pos = null;
-                    if (++t.Made > 400) { Fail(clan, t, "not enough sticks"); return false; }
+                    if (r != null && ++t.Made > 400) { Fail(clan, t, "not enough sticks"); return false; }
                     return null;
                 }
                 case "fiber":
@@ -429,7 +433,7 @@ namespace Wyrmbond.Mod.Systems
                     }
                     var r = DigInto(m, t, t.Pos, dt, EnumTool.Knife);
                     if (r != null) t.Pos = null;
-                    if (++t.Made > 400) { Fail(clan, t, "not enough grass"); return false; }
+                    if (r != null && ++t.Made > 400) { Fail(clan, t, "not enough grass"); return false; }
                     return null;
                 }
             }

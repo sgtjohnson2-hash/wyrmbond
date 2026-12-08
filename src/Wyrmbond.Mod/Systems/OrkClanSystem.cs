@@ -1041,6 +1041,7 @@ namespace Wyrmbond.Mod.Systems
             {
                 kc.Kills++;
                 ClanRules.Fought(kc, NowDays, S);
+                sapi.Logger.Notification("[wyrmbond] {0} of {1} killed {2} ({3} #{4}) at {5:0} {6:0} {7:0}", killer.GetName(), kc.Name, dead.GetName(), dead.Code, dead.EntityId, dead.Pos.X, dead.Pos.Y, dead.Pos.Z);
             }
         }
 

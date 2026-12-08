@@ -469,7 +469,7 @@ namespace Wyrmbond.Mod.Behaviors
                 entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(worst.Entity.Pos.XYZ, 0.05f, 4, 4, vetoAttack: false, reason: "grudge", pathfind: true);
         }
 
-        long preyId; double lastPreySearchMs = -1e9;
+        long preyId; double lastPreySearchMs = -1e9, lastNoPreyLogMs = -1e9;
 
         /// <summary>
         /// A hungry dragon hunts: it picks the nearest game animal around its lair or nest, flies at it and lets its own
@@ -490,8 +490,13 @@ namespace Wyrmbond.Mod.Behaviors
                 var codes = Cfg.DragonPreyCodes;
                 prey = entity.World.GetNearestEntity(home, (float)D.HuntRange, (float)D.HuntRange, e =>
                     e.Alive && e != entity && e is not EntityPlayer && Glob.MatchAny(codes, e.Code.ToString()) && LeavesNeighbourBe(e));
-                if (prey == null) return;
+                if (prey == null)
+                {
+                    if (now - lastNoPreyLogMs > 600000) { lastNoPreyLogMs = now; sapi.Logger.Notification("[wyrmbond] {0} is hungry ({1:0}/{2:0}) but finds no prey within {3:0} blocks of {4:0} {5:0}", Name, Mind.Food, D.FoodPerEgg, D.HuntRange, home.X, home.Z); }
+                    return;
+                }
                 preyId = prey.EntityId;
+                sapi.Logger.Notification("[wyrmbond] {0} hunts {1} #{2}", Name, prey.Code, prey.EntityId);
             }
             TaskTargets.Alert(entity, prey);
             if (prey.Pos.DistanceTo(entity.Pos) > 6)

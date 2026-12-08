@@ -67,10 +67,14 @@ namespace Wyrmbond.Mod.Crafting
             {
                 var outStack = r.Output?.ResolvedItemStack;
                 if (!r.Enabled || outStack == null || r.Ingredient == null) continue;
-                string id = "knap:" + K(outStack.Collectible) + "#" + k++;
-                KnapById[id] = r;
-                Add(new RecipeOption(id, K(outStack.Collectible), outStack.StackSize, "knap", new() { new(r.Ingredient.Code.ToString(), 2) }) { LabourSeconds = 20 },
-                    new() { outStack });
+                // One option per stone the recipe really allows (a wildcard with allowed variants isn't "any stone").
+                foreach (var key in IngredientKeys(r.Ingredient.Code.ToString(), r.Ingredient.AllowedVariants, r.Ingredient.SkipVariants))
+                {
+                    string id = "knap:" + K(outStack.Collectible) + "#" + k++;
+                    KnapById[id] = r;
+                    Add(new RecipeOption(id, K(outStack.Collectible), outStack.StackSize, "knap", new() { new(key, 2) }) { LabourSeconds = 20 },
+                        new() { outStack });
+                }
             }
             foreach (var r in api.GetClayformingRecipes())
             {
@@ -208,6 +212,13 @@ namespace Wyrmbond.Mod.Crafting
         /// to knap chert when only granite lies about.
         /// </summary>
         public HashSet<string> PileAvailable;
+
+        static IEnumerable<string> IngredientKeys(string code, string[] allowed, string[] skip)
+        {
+            if (!code.Contains('*') || allowed == null || allowed.Length == 0) { yield return code; yield break; }
+            foreach (var v in allowed)
+                if (skip == null || !skip.Contains(v)) yield return code.Replace("*", v);
+        }
 
         public string GatherKindFor(string matchKey)
         {

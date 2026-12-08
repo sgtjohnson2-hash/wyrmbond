@@ -143,9 +143,17 @@ namespace Wyrmbond.Mod.Systems
                     if (e != null && e.Alive) anchors.Add(e);
                 }
             int tracked = anchors.Count;
+            // Every dragon with a mind that is somebody (a lair, a mate, a nest, young): it lives on with nobody near.
             foreach (var e in sapi.World.LoadedEntities.Values)
-                if (e.Alive && e.WatchedAttributes.HasAttribute("wyrmbondMind") && (e.WatchedAttributes.HasAttribute("wyrmbondLair") || e.WatchedAttributes.HasAttribute("wyrmbondYoung")))
-                    anchors.Add(e);
+            {
+                if (!e.Alive || !e.WatchedAttributes.HasAttribute("wyrmbondMind")) continue;
+                var mind = e.WatchedAttributes.GetTreeAttribute("wyrmbondMind");
+                bool somebody = e.WatchedAttributes.HasAttribute("wyrmbondLair") || e.WatchedAttributes.HasAttribute("wyrmbondYoung")
+                    || (mind != null && mind.GetLong("mate") != 0);
+                if (!somebody) continue;
+                anchors.Add(e);
+                wanted.Add(e.EntityId);
+            }
             anchors = anchors.GroupBy(a => a.EntityId).Select(g => g.First()).ToList();
 
             // Wake them and what's around them (prey, enemies, captives), every second, slower under load.
