@@ -163,9 +163,7 @@ namespace Wyrmbond.Mod.Behaviors
             persistentDone = true;
             sapi.Event.EnqueueMainThreadTask(() =>
             {
-                var list = entity.SidedProperties?.Behaviors;
-                if (list == null) return;
-                list.RemoveAll(b => b.PropertyName() == "despawn" || b.PropertyName() == "grow");
+                Persist.Strip(entity, alsoGrow: true);
             }, "wyrmbond-persist");
         }
 

@@ -213,6 +213,16 @@ namespace Wyrmbond.Mod.Systems
             Stage2Tick(clan, rt, members);
             Stage3Tick(clan, rt, members);
 
+            // Nobody strays far from the land unless raiding or leading a captive: a hunt or a wander that ran off is called home.
+            double leash = ClanRules.TerritoryRadius(clan, S) + S.LeashBeyondLand;
+            foreach (var e in members)
+            {
+                var cm = e.GetBehavior<EntityBehaviorClansman>();
+                if (cm == null || cm.Job is ClanJob.Raid or ClanJob.Escort or ClanJob.Home) continue;
+                double dx = e.Pos.X - clan.X, dz = e.Pos.Z - clan.Z;
+                if (dx * dx + dz * dz > leash * leash) cm.Assign(ClanJob.Home);
+            }
+
             // Hand out work, a few members per tick.
             int n = Math.Min(Math.Max(2, (int)(Cfg.ClanMembersPerTick * Factor)), members.Count);
             for (int i = 0; i < n; i++)
@@ -249,7 +259,7 @@ namespace Wyrmbond.Mod.Systems
             var lead = founders[0];
             var center = at ?? lead.Pos.XYZ;
             var camp = FindRuin(center.AsBlockPos, S.RuinSearchRadius) ?? center.AsBlockPos;
-            int y = sapi.World.BlockAccessor.GetRainMapHeightAt(camp.X, camp.Z);
+            int y = SolidGroundY(sapi.World.BlockAccessor, camp.X, camp.Z, camp.dimension);
             if (y > 0) camp.Y = y + 1;
 
             var clan = new ClanState
@@ -274,6 +284,25 @@ namespace Wyrmbond.Mod.Systems
             }
             sapi.Logger.Notification("[wyrmbond] Ork clan {0} (#{1}) founded by {2} orks at {3:0} {4:0} {5:0}{6}", clan.Name, clan.Id, founders.Count, clan.X, clan.Y, clan.Z, camp == center.AsBlockPos ? "" : " in a ruin");
             return clan;
+        }
+
+        /// <summary>
+        /// The top solid, walkable block of a column: the rain map stops at tree crowns, so leaves, logs and plants are skipped.
+        /// </summary>
+        public static int SolidGroundY(IBlockAccessor ba, int x, int z, int dim = 0)
+        {
+            int y = ba.GetRainMapHeightAt(x, z);
+            var p = new BlockPos(x, y, z, dim);
+            for (; y > 1; y--)
+            {
+                p.Y = y;
+                var b = ba.GetBlock(p);
+                if (b.Id == 0 || b.Replaceable >= 5000 || b.IsLiquid()) continue;
+                if (b.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood or EnumBlockMaterial.Plant) continue;
+                if (!b.SideSolid[BlockFacing.UP.Index]) continue;
+                return y;
+            }
+            return ba.GetRainMapHeightAt(x, z);
         }
 
         void Enlist(Entity e, ClanState clan, string sex, double bornDays)
@@ -968,6 +997,13 @@ namespace Wyrmbond.Mod.Systems
             if (reason is EnumDespawnReason.Unload or EnumDespawnReason.Death) return;
             var c = Get(id);
             if (c == null || !c.Bodied.Remove(e.EntityId)) return;
+            if (!e.Alive)
+            {
+                // Expired by a timer the game still ran on it: a loss, not a member gone home.
+                c.Died++;
+                sapi.Logger.Warning("[wyrmbond] {0} of {1} was removed by the game ({2}) at {3:0} {4:0} {5:0}; counted as dead.", e.GetName(), c.Name, reason, e.Pos.X, e.Pos.Y, e.Pos.Z);
+                return;
+            }
             c.OffScreen++;
             sapi.Logger.Notification("[wyrmbond] {0} of {1} left the world ({2}) at {3:0} {4:0} {5:0}; kept as an off-screen member.", e.GetName(), c.Name, reason, e.Pos.X, e.Pos.Y, e.Pos.Z);
         }
@@ -984,6 +1020,9 @@ namespace Wyrmbond.Mod.Systems
                 if (c != null && c.Bodied.Remove(dead.EntityId))
                 {
                     c.Died++;
+                    var by = src?.GetCauseEntity();
+                    sapi.Logger.Notification("[wyrmbond] {0} of {1} died at {2:0} {3:0} {4:0}: {5} {6}{7}", dead.GetName(), c.Name, dead.Pos.X, dead.Pos.Y, dead.Pos.Z,
+                        src?.Source.ToString() ?? "unknown", src?.Type.ToString() ?? "", by != null ? " by " + by.Code + " #" + by.EntityId : "");
                     ClanRules.Fought(c, NowDays, S);
                 }
             }

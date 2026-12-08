@@ -421,7 +421,7 @@ namespace Wyrmbond.Mod
             Entity SpawnAt(EntityProperties type, double dx, double dz)
             {
                 int x = (int)(at.X + dx), z = (int)(at.Z + dz);
-                int y = api.World.BlockAccessor.GetRainMapHeightAt(x, z) + 1;
+                int y = OrkClanSystem.SolidGroundY(api.World.BlockAccessor, x, z, dim) + 1;
                 var e = api.World.ClassRegistry.CreateEntity(type);
                 e.Pos.SetPos(x + 0.5, y, z + 0.5);
                 e.Pos.Dimension = dim;

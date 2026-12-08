@@ -71,7 +71,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (persisted || entity.Api.Side != EnumAppSide.Server) return;
             persisted = true;
             entity.Api.Event.EnqueueMainThreadTask(() =>
-                entity.SidedProperties?.Behaviors?.RemoveAll(b => b.PropertyName() == "despawn"), "wyrmbond-clanpersist");
+                Persist.Strip(entity, alsoGrow: false), "wyrmbond-clanpersist");
         }
 
         bool Veto(IAiTask task)

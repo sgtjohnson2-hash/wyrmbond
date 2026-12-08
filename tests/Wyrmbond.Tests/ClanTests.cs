@@ -80,11 +80,22 @@ public class ClanTests
     [Fact]
     public void HungerKillsOffScreenFirst()
     {
-        var c = new ClanState { OffScreen = 10, Bodied = new List<long> { 1, 2 }, Food = 0 };
+        var c = new ClanState { OffScreen = 10, Bodied = new List<long> { 1, 2 }, Food = 0, HungryDays = s.StarveAfterDays };
         int died = ClanRules.Upkeep(c, 1, s, out int bodied);
         Assert.True(died > 0);
         Assert.Equal(0, bodied);
         Assert.Equal(10 - died, c.OffScreen);
+    }
+
+    [Fact]
+    public void NewHungryClanDoesNotStarveAtOnce()
+    {
+        var c = new ClanState { OffScreen = 8, Food = 0 };
+        for (int i = 0; i < 12; i++) Assert.Equal(0, ClanRules.Upkeep(c, 0.25, s, out int b) + b);
+        Assert.Equal(3, c.HungryDays, 3);
+        c.Food = 1000;
+        ClanRules.Upkeep(c, 0.25, s, out _);
+        Assert.Equal(0, c.HungryDays);
     }
 
     [Fact]

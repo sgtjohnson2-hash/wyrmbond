@@ -24,6 +24,10 @@ namespace Wyrmbond.Core
         public double MotherCooldownDays = 3;
         /// <summary>Satiety each member eats per in-game day (bodied or off-screen).</summary>
         public double UpkeepPerMemberPerDay = 25;
+        /// <summary>Days a clan can go hungry before anyone starves to death (people last weeks without food; orks a few days).</summary>
+        public double StarveAfterDays = 4;
+        /// <summary>Members straying more than this many blocks beyond the clan's land are called home (raiders and escorts excepted).</summary>
+        public double LeashBeyondLand = 48;
         public double GrowUpDays = 6;
         /// <summary>
         /// Optional hard limits on bodies (0 = none, the default). Normally the load governor decides: orks get bodies
@@ -113,6 +117,8 @@ namespace Wyrmbond.Core
         public double FoundedDays;
         public List<long> Bodied = new List<long>();
         public int OffScreen;
+        /// <summary>Days in a row the clan has gone short of food.</summary>
+        public double HungryDays;
         public double Food;
         public double Bloodlust;
         public double LastTickDays = -1;
@@ -182,9 +188,11 @@ namespace Wyrmbond.Core
         {
             bodiedStarving = 0;
             double need = c.Population * s.UpkeepPerMemberPerDay * days;
-            if (c.Food >= need) { c.Food -= need; return 0; }
+            if (c.Food >= need) { c.Food -= need; c.HungryDays = 0; return 0; }
             double shortfall = need - c.Food;
             c.Food = 0;
+            c.HungryDays += days;
+            if (c.HungryDays < s.StarveAfterDays) return 0;
             int starve = (int)Math.Ceiling(shortfall / Math.Max(1, s.UpkeepPerMemberPerDay * Math.Max(days, 1)) * 0.25);
             int offDeaths = Math.Min(c.OffScreen, starve);
             c.OffScreen -= offDeaths;
