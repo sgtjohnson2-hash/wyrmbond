@@ -244,6 +244,13 @@ namespace Wyrmbond.Mod.Behaviors
             string key = KeyOf(attacker);
             hurtByMs[key] = entity.World.ElapsedMilliseconds;
             DragonRules.Hurt(Mind, key, damage, D.OpinionPerDamage, D);
+            // An ork's blow counts against its whole clan: neighbours that pick a fight lose the peace.
+            int clanId = attacker.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
+            if (clanId > 0)
+            {
+                hurtByMs["clan:" + clanId] = entity.World.ElapsedMilliseconds;
+                DragonRules.Hurt(Mind, "clan:" + clanId, damage, D.OpinionPerDamage, D);
+            }
             dirty = true;
             WyrmbondSystem.Instance?.Dragons?.KinHurt(this, attacker, damage);
         }
@@ -305,6 +312,25 @@ namespace Wyrmbond.Mod.Behaviors
         }
 
         // ---------------- AI gating ----------------
+        /// <summary>
+        /// A dragon living next to an ork clan learns to leave it be, as big predators leave a well-armed neighbour alone:
+        /// its orks aren't prey unless the clan has hurt the dragon lately or the dragon holds a grudge against it.
+        /// False = don't attack this target.
+        /// </summary>
+        bool LeavesNeighbourBe(Entity target)
+        {
+            int clanId = target.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
+            if (clanId <= 0 || D.NeighbourClanRange <= 0) return true;
+            var clan = WyrmbondSystem.Instance?.Clans?.Get(clanId);
+            if (clan == null) return true;
+            var home = Nest ?? entity.Pos.XYZ;
+            double dx = clan.X - home.X, dz = clan.Z - home.Z;
+            if (dx * dx + dz * dz > D.NeighbourClanRange * D.NeighbourClanRange) return true;
+            string key = "clan:" + clanId;
+            if (HurtRecently(key) || HurtRecently(KeyOf(target))) return true;
+            return Mind.Opinions.TryGetValue(key, out var op) && op <= D.GrudgeAt;
+        }
+
         bool HurtRecently(string key, double seconds = 30) =>
             key != null && hurtByMs.TryGetValue(key, out var t) && entity.World.ElapsedMilliseconds - t < seconds * 1000;
 
@@ -316,6 +342,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (Bonded) return true; // the mount behavior governs bonded dragons
 
             var target = TaskTargets.Of(task);
+            if (target != null && TaskTargets.IsAttack(task) && !LeavesNeighbourBe(target)) return false;
             if (target is not EntityPlayer plr || !TaskTargets.IsTargeting(task)) return true;
             string key = plr.PlayerUID;
             if (HurtRecently(key)) return true;

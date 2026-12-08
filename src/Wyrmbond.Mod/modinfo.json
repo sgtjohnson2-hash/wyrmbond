@@ -2,7 +2,7 @@
   "type": "code",
   "modid": "wyrmbond",
   "name": "Wyrmbond: Dragons, Lairs and Warbands for Fantasy Creatures",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Add-on for Fantasy Creatures Reborn. Beat a wild dragon down, feed it until it trusts you, then ride it in real flight. Wild dragons hold lairs, orks and goblins fight as warbands, and the blue dragons bargain for tribute. Ships none of Fantasy Creatures' files; requires it to be installed.",
   "authors": [ "Bill" ],
   "side": "Universal",

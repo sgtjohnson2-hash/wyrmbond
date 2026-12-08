@@ -455,8 +455,8 @@ namespace Wyrmbond.Mod
                 if (type == null) sb.AppendLine("No entity type matches TameableDragonCodes. Run /wyrmbond scan.");
                 else
                 {
-                    SpawnAt(type, -40, 0);
-                    sb.AppendLine($"Spawned a {type.Code} 40 blocks west. It claims a lair if it lands on solid ground (/wyrmbond lairs, /wyrmbond minds).");
+                    SpawnAt(type, -200, 0);
+                    sb.AppendLine($"Spawned a {type.Code} 200 blocks west. It claims a lair if it lands on solid ground (/wyrmbond lairs, /wyrmbond minds).");
                 }
             }
             return sb.ToString().TrimEnd();

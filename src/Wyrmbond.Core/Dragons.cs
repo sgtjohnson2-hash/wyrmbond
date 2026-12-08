@@ -7,6 +7,10 @@ namespace Wyrmbond.Core
     /// <summary>Numbers for dragon minds, mating, eggs and growing up. 0 on a limit means "no limit".</summary>
     public class DragonSettings
     {
+        /// <summary>Ork clans camped within this many blocks of a dragon's nest or lair are neighbours: their orks aren't prey
+        /// unless the clan hurts the dragon. 0 = dragons treat every ork as prey.</summary>
+        public double NeighbourClanRange = 160;
+
         // ---- Memory of people ----
         /// <summary>Opinion lost per point of damage someone deals it (dragons have ~100 HP in Fantasy Creatures).</summary>
         public double OpinionPerDamage = -1.5;

@@ -251,18 +251,15 @@ namespace Wyrmbond.Mod.Systems
         void StorePack(EntityBehaviorClansman m, ClanState clan, float dt, bool finishWhenEmpty)
         {
             var pack = OrkPack.Of(m.entity);
-            var slot = pack.Slots.FirstOrDefault(s => !s.Empty && (Piles.CanPile(s.Itemstack) || s.Itemstack.Block != null));
+            var slot = pack.Slots.FirstOrDefault(s => !s.Empty && Piles.CanPile(s.Itemstack));
             if (slot == null) { if (finishWhenEmpty) m.Finish(); return; }
             var rt = Rt(clan);
             var spot = StockSpot(clan, rt, slot.Itemstack);
             if (spot == null) { m.Finish(); return; }
             if (!Reach(m, Center(spot), 2.5, Cfg.WorkSpeed)) return;
+            // Only what the game can pile goes onto the stockpile. Logs and the like stay in the pack, where a smith who
+            // needs them takes them from this ork (setting a log down as a block would hide it from the stock).
             int put = Piles.Put(sapi.World, spot, slot.Itemstack);
-            if (put == 0 && !Piles.CanPile(slot.Itemstack) && slot.Itemstack.Block != null && sapi.World.BlockAccessor.GetBlock(spot).Replaceable >= 6000)
-            {
-                sapi.World.BlockAccessor.SetBlock(slot.Itemstack.Block.BlockId, spot);
-                put = 1;
-            }
             if (put > 0)
             {
                 slot.Itemstack.StackSize -= put;

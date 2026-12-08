@@ -121,6 +121,7 @@ At 6 members a clan starts a forge yard 20 blocks west of its totem. It plans wh
 - Smithing on an anvil (iron tools from blooms) isn't done yet. Iron ingots come only from blooms, which need an anvil to work; for now the clan stores the blooms.
 
 ### Dragon minds, mates, eggs and young — `EnableDragonMinds`, `EnableDragonBreeding`, both on by default
+- **Neighbours (0.5.7)**: a dragon leaves alone the orks of a clan camped within 160 blocks of its nest or lair (`NeighbourClanRange`), as big predators leave an armed neighbour be. The peace breaks for 30 s whenever any ork of that clan hurts it, and for good once the dragon holds a grudge against the clan.
 Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copied from Fantasy Creatures).
 - **Name and sex.** Each dragon gets an old-tongue name (some get an epithet, like "the Old") and is male or female. Look at it to see them.
 - **It remembers people.** Each dragon keeps an opinion of every person and creature that matters to it, from -100 to 100. Hurting it lowers that opinion. Hurting its mate lowers it too, and hurting its young lowers it a lot. Tribute raises it. Opinions fade back toward neutral by 1 point per in-game day, so grudges last for months.
@@ -157,7 +158,7 @@ Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copi
 - The refresh slows down under load, through the shared governor. `/wyrmbond clans` shows how many creatures are awake and how many columns are held.
 - What it can't do: the game still only *spawns* wild creatures near players. So a world that has never had a player near Fantasy Creatures orks has no clans to keep alive. Clans that were founded while someone was around keep going, and so do their births.
 
-To test without waiting for natural spawns, run `/wyrmbond testsite [orks] [dragon] [x] [z]` (admin, testing only). It spawns that many Fantasy Creatures orks (default 8) and founds a clan from them, plus one wild dragon that claims a lair. In game, it puts them next to you. From the server console it uses absolute block coordinates `x z`, or the world spawn if you give none: it loads the chunks first and writes the result to the server log. If it says no type matches, run `/wyrmbond scan` and fix the codes in `ModConfig/wyrmbond.json`.
+To test without waiting for natural spawns, run `/wyrmbond testsite [orks] [dragon] [x] [z]` (admin, testing only). It spawns that many Fantasy Creatures orks (default 8) and founds a clan from them, plus one wild dragon 200 blocks away that claims a lair. In game, it puts them next to you. From the server console it uses absolute block coordinates `x z`, or the world spawn if you give none: it loads the chunks first and writes the result to the server log. If it says no type matches, run `/wyrmbond scan` and fix the codes in `ModConfig/wyrmbond.json`.
 - `/wyrmbond scan` (admin): lists every Fantasy Creatures entity code loaded and what Wyrmbond added to each. **Run this first on the server.** Our default code globs come from Fantasy Creatures 0.7.2's files. If 0.8.3 renamed anything, fix the globs in the config.
 - `/wyrmbond lairs` (admin), `/wyrmbond bands` (admin), `/wyrmbond minds` (admin)
 - `/wyrmbond dragons`: lists your loaded bonded dragons.
