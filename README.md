@@ -184,6 +184,8 @@ Watched attributes on dragons:
 - `wyrmbondVendetta` (tree: group `order` / `clan:N` / `players`, x, y, z of the home it is going for, phase `follow` / `travel` / `raze`), present during a vendetta
 - Blighted dragons carry Murmur's own `murmur:blighted` (bool)
 
+`sapi.ObjectCache["wyrmbond.lairs"]` is a `List<double[]>` of {x, y, z, dragonEntityId}, one per lair, loaded or not (0.5.17).
+
 `sapi.ObjectCache["wyrmbond.vendettas"]` is a `List<double[]>` of {x, z, dragonEntityId, phase (1 follow, 2 travel, 3 raze), side (1 Order, 2 clan, 3 players)}, one per running vendetta.
 
 Murmur hooks wyrmbond uses when present: `murmur.findRot` (`Func<Vec3d,int,BlockPos>`), `murmur.ignite` (`Action<BlockPos,string>`, else `MurmurSystem.Ignite` by reflection) and `murmur.isBlighted` (`Func<Entity,bool>`).

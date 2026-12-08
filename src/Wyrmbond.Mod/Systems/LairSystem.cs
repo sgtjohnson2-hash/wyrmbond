@@ -65,6 +65,24 @@ namespace Wyrmbond.Mod.Systems
                 sapi.Logger.Error("[wyrmbond] Could not read lairs, starting fresh: {0}", e.Message);
                 Lairs = new();
             }
+            Publish();
+        }
+
+        /// <summary>Tree "wyrmbondLair" {x, y, z} (doubles) on the dragon, synced to clients.</summary>
+        static void MarkLair(Entity e, LairRecord rec)
+        {
+            var lt = new Vintagestory.API.Datastructures.TreeAttribute();
+            lt.SetDouble("x", rec.X); lt.SetDouble("y", rec.Y); lt.SetDouble("z", rec.Z);
+            e.WatchedAttributes["wyrmbondLair"] = lt;
+            e.WatchedAttributes.MarkPathDirty("wyrmbondLair");
+        }
+
+        /// <summary>
+        /// Every lair, loaded or not, for other mods: sapi.ObjectCache["wyrmbond.lairs"] = List&lt;double[]&gt; {x, y, z, dragonEntityId}.
+        /// </summary>
+        public void Publish()
+        {
+            sapi.ObjectCache["wyrmbond.lairs"] = Lairs.Select(l => new[] { l.X, l.Y, l.Z, (double)l.EntityId }).ToList();
         }
 
         void Save() => sapi.WorldManager.SaveGame.StoreData(SaveKey, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Lairs)));
@@ -78,7 +96,7 @@ namespace Wyrmbond.Mod.Systems
             if (mount == null) return;
 
             var rec = Lairs.FirstOrDefault(l => l.EntityId == e.EntityId);
-            if (rec != null) { mount.MakePersistent(); return; }
+            if (rec != null) { MarkLair(e, rec); mount.MakePersistent(); return; }
             if (mount.Taming.Tamed || mount.Taming.Trust > 0) return;
 
             // Claim only on solid footing (Fantasy Creatures dragons can arrive mid-air).
@@ -87,16 +105,16 @@ namespace Wyrmbond.Mod.Systems
 
             rec = new LairRecord { EntityId = e.EntityId, DragonCode = e.Code.ToString(), X = e.Pos.X, Y = e.Pos.Y, Z = e.Pos.Z, ClaimedDays = e.World.Calendar.TotalDays };
             Lairs.Add(rec);
-            var lt = new Vintagestory.API.Datastructures.TreeAttribute();
-            lt.SetDouble("x", rec.X); lt.SetDouble("y", rec.Y); lt.SetDouble("z", rec.Z);
-            e.WatchedAttributes["wyrmbondLair"] = lt;
+            MarkLair(e, rec);
             mount.MakePersistent();
+            Publish();
             sapi.Logger.Notification("[wyrmbond] {0} ({1}) claimed a lair at {2:0} {3:0} {4:0}", e.Code, e.EntityId, rec.X, rec.Y, rec.Z);
         }
 
         void OnEntityDeath(Entity e, DamageSource source)
         {
             int n = Lairs.RemoveAll(l => l.EntityId == e.EntityId);
+            if (n > 0) Publish();
             if (n > 0) sapi.Logger.Notification("[wyrmbond] Lair of {0} ({1}) is empty: the dragon died", e.Code, e.EntityId);
         }
 
@@ -105,6 +123,7 @@ namespace Wyrmbond.Mod.Systems
         {
             if (Lairs.RemoveAll(l => l.EntityId == e.EntityId) > 0)
             {
+                Publish();
                 e.WatchedAttributes.RemoveAttribute("wyrmbondLair");
                 sapi.Logger.Notification("[wyrmbond] Lair of {0} ({1}) released: the dragon was bonded", e.Code, e.EntityId);
             }
