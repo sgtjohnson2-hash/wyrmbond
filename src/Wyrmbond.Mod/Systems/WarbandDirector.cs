@@ -46,6 +46,7 @@ namespace Wyrmbond.Mod.Systems
         }
 
         public int TrackedCount => tracked.Count;
+        public IEnumerable<long> Tracked => tracked;
         public IReadOnlyList<Band> Bands => lastBands;
 
         public (Vec3d pos, int size)? NearestBand(Vec3d from)

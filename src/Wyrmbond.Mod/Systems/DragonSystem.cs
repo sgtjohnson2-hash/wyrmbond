@@ -164,7 +164,7 @@ namespace Wyrmbond.Mod.Systems
             EntityBehaviorDragonMind best = null; double bestD = D.ListenRange;
             foreach (var m in Loaded)
             {
-                if (m.entity.Pos.Dimension != pos.Dimension) continue;
+                if (m.entity.Pos.Dimension != pos.Dimension || m.Blighted) continue;
                 double d = m.entity.Pos.DistanceTo(pos);
                 if (d <= bestD) { bestD = d; best = m; }
             }
@@ -182,7 +182,7 @@ namespace Wyrmbond.Mod.Systems
             if (gov != null && gov.Factor < 0.25) return; // mating can wait for a quieter moment
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double now = sapi.World.Calendar.TotalDays;
-            var all = Loaded.ToList();
+            var all = Loaded.Where(m => !m.Blighted).ToList();
 
             foreach (var f in all.Where(m => m.Sex == "f" && m.Mind.MateId == 0 && !m.IsYoung))
             {
@@ -308,6 +308,10 @@ namespace Wyrmbond.Mod.Systems
                 if (m.IsYoung) sb.Append($", young {(int)(m.Age * 100)}%");
                 sb.Append($", food {m.Mind.Food:0}/{D.FoodPerEgg:0}, eggs laid {m.Mind.EggsLaid}, hoard {m.HoardCount} stacks, remembers {m.Mind.Opinions.Count}");
                 if (m.Bonded) sb.Append(", bonded");
+                var e = m.entity;
+                var tm = e.GetBehavior<Vintagestory.GameContent.EntityBehaviorTaskAI>()?.TaskManager;
+                string tasks = tm == null ? "none" : string.Join(" ", tm.ActiveTasksBySlot.Where(t => t != null).Select(t => t.GetType().Name));
+                sb.Append($" | {e.Code.Path}, {e.State}, tracked {e.IsTracked}, on ground {e.OnGround}, tasks: {(tasks.Length == 0 ? "none" : tasks)}");
                 sb.AppendLine();
             }
             return sb.ToString();

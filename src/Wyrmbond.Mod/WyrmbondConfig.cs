@@ -6,7 +6,7 @@ namespace Wyrmbond.Mod
     /// <summary>Server config, ModConfig/wyrmbond.json. Entity codes are globs; check them with /wyrmbond scan.</summary>
     public class WyrmbondConfig
     {
-        public string ConfigVersion = "0.4.0";
+        public string ConfigVersion = "0.5.2";
 
         // ---- Which Fantasy Creatures entities we work with ----
         /// <summary>Hostile dragons that can be beaten, tamed and ridden, and that hold lairs.</summary>
@@ -70,6 +70,8 @@ namespace Wyrmbond.Mod
         // ---- Ork clans (one switch; turn off when another orc faction mod takes over) ----
         public bool EnableOrkClans = true;
         public ClanSettings Clans = new();
+        /// <summary>How ork clans deal with the Holy Order: contact, envoys and trade, feuds, pitched battles (0.5.19).</summary>
+        public OrderRelationSettings OrderRelations = new();
         /// <summary>Ork entity types that can found and join clans (Fantasy Creatures orks).</summary>
         public List<string> ClanOrkCodes = new() { "fantasycreatures:ork-*", "fantasycreatures:orc-*" };
         /// <summary>Animals clan hunters go after.</summary>
@@ -107,6 +109,37 @@ namespace Wyrmbond.Mod
         /// <summary>Creatures (besides players) that orks take alive instead of killing, when their clan has a pen.</summary>
         public List<string> CaptureCodes = new() { "fantasycreatures:ork-*", "fantasycreatures:orc-*", "fantasycreatures:*goblin-*", "holyorder:*" };
 
+        // ---- Stage 3: forges ----
+        /// <summary>Ork smiths: knapping, clay forming, pit kilns, charcoal pits, casting at firepits, bloomeries. Needs EnableOrkClans.</summary>
+        public bool EnableForges = true;
+        /// <summary>Recipe methods ork smiths carry out (all on the game's own blocks).</summary>
+        public List<string> ForgeMethods = new() { "grid", "knap", "clayform", "kiln", "charcoal", "foundry", "bloomery" };
+        /// <summary>Item glob -> how orks get it: "wood" (fell a tree), "sticks" (strip leaves), "fiber" (cut grass with a knife), "pile" (only from the mine's piles).</summary>
+        public Dictionary<string, string> ForgeGatherItems = new()
+        {
+            { "game:log-*", "wood" }, { "game:stick", "sticks" }, { "game:drygrass", "fiber" },
+            { "game:stone-*", "pile" }, { "game:flint", "pile" }, { "game:clay-*", "pile" }, { "game:ore-*", "pile" }, { "game:nugget-*", "pile" },
+            { "game:soil-*", "pile" }, { "game:sand-*", "pile" }, { "game:gravel-*", "pile" }, { "game:rock-*", "pile" },
+        };
+        /// <summary>Seconds per voxel stroke when knapping or clay forming.</summary>
+        public float VoxelStrokeSeconds = 0.6f;
+        /// <summary>Give up waiting on a fire after this many seconds of tending it.</summary>
+        public float HearthGiveUpSeconds = 300;
+
+        // ---- A world that lives with no players online ----
+        /// <summary>
+        /// Ork clans and dragon lairs keep living when no player is near: their chunks stay loaded and they and the creatures
+        /// around them keep being simulated (vanilla freezes everything out of a player's range). Also switches the server's
+        /// PassTimeWhenEmpty on in memory. Off = vanilla: they only live while a player is near.
+        /// </summary>
+        public bool KeepWorldAlive = true;
+        /// <summary>Chunk columns (radius) kept loaded around every clansman and lair dragon. Camps also hold their mine and forge yard.</summary>
+        public int KeepLoadedRadius = 1;
+        /// <summary>Real seconds a column we no longer need stays loaded before it's let go.</summary>
+        public double KeepLoadedIdleSeconds = 120;
+        /// <summary>Creatures within this many blocks of a clansman or lair dragon are kept simulated too (prey, enemies).</summary>
+        public int WakeRadius = 32;
+
         public float WorkSpeed = 0.03f;
         public float RaidSpeed = 0.04f;
 
@@ -118,6 +151,13 @@ namespace Wyrmbond.Mod
         public DragonSettings Dragons = new();
         /// <summary>Which entities get a mind. Default: every Fantasy Creatures dragon, walking and flying.</summary>
         public List<string> DragonMindCodes = new() { "fantasycreatures:dragon*" };
+        /// <summary>What hungry dragons hunt. Ork clans near their lair are spared (NeighbourClanRange); other orks and goblins count as prey.</summary>
+        public List<string> DragonPreyCodes = new()
+        {
+            "game:deer-*", "game:pig-*", "game:sheep-*", "game:goat-*", "game:moose-*", "game:aurochs-*", "game:bighorn*",
+            "game:caribou-*", "game:bison-*", "game:wolf-*", "game:bear-*", "game:hyena-*", "game:boar-*", "game:hare-*",
+            "fantasycreatures:*goblin-*",
+        };
         /// <summary>Seconds a stranger has, after a hostile dragon warns them, to back off or pay before it attacks.</summary>
         public double DragonWarningSeconds = 20;
         /// <summary>After the warning, a hostile dragon attacks strangers within this range of itself or its nest.</summary>

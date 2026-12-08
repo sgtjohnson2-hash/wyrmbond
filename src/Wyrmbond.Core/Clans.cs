@@ -24,6 +24,12 @@ namespace Wyrmbond.Core
         public double MotherCooldownDays = 3;
         /// <summary>Satiety each member eats per in-game day (bodied or off-screen).</summary>
         public double UpkeepPerMemberPerDay = 25;
+        /// <summary>Days a clan can go hungry before anyone starves to death (people last weeks without food; orks a few days).</summary>
+        public double StarveAfterDays = 4;
+        /// <summary>Members straying more than this many blocks beyond the clan's land are called home (raiders and escorts excepted).</summary>
+        public double LeashBeyondLand = 48;
+        /// <summary>How far from camp smiths look for loose stones, flints and surface ores to pick up.</summary>
+        public int SurfaceGatherRadius = 48;
         public double GrowUpDays = 6;
         /// <summary>
         /// Optional hard limits on bodies (0 = none, the default). Normally the load governor decides: orks get bodies
@@ -33,6 +39,8 @@ namespace Wyrmbond.Core
         public int BodiedCapGlobal = 0;
         /// <summary>Orks farther than this from every player are first to fold off-screen under load.</summary>
         public double LodDistance = 128;
+        /// <summary>With KeepWorldAlive, each clan keeps at least this many orks bodied (in the world) whatever the load.</summary>
+        public int MinBodiesPerClan = 8;
 
         // Territory
         public double TerritoryBase = 32;
@@ -72,6 +80,22 @@ namespace Wyrmbond.Core
         /// <summary>Share of idle adults sent to the mine, 0..1 (slaves always mine).</summary>
         public double MinerShare = 0.3;
 
+        // ---- Forges (stage 3) ----
+        /// <summary>Population at which a clan starts working stone, clay and metal.</summary>
+        public int ForgeAtPopulation = 6;
+        /// <summary>Blocks west of the totem to the forge yard.</summary>
+        public int ForgeOffset = 20;
+        /// <summary>One firepit per this many members (no limit: big clans run huge forges).</summary>
+        public int MembersPerFirepit = 8;
+        /// <summary>0 = no limit.</summary>
+        public int MaxFirepits = 0;
+        /// <summary>Share of idle adults working the forge, 0..1.</summary>
+        public double SmithShare = 0.25;
+        /// <summary>Picks, axes and knives the clan keeps per ten members (they wear out).</summary>
+        public int ToolsPerTenMembers = 3;
+        /// <summary>Ingots a clan aims to keep per member before it stops smelting a metal.</summary>
+        public int IngotsPerMember = 2;
+
         // ---- Captives (stage 2) ----
         public int PenAtPopulation = 8;
         public int PenRadius = 3;
@@ -95,6 +119,8 @@ namespace Wyrmbond.Core
         public double FoundedDays;
         public List<long> Bodied = new List<long>();
         public int OffScreen;
+        /// <summary>Days in a row the clan has gone short of food.</summary>
+        public double HungryDays;
         public double Food;
         public double Bloodlust;
         public double LastTickDays = -1;
@@ -123,10 +149,17 @@ namespace Wyrmbond.Core
         /// <summary>How many times the spoil heap has moved on because the old one got too tall.</summary>
         public int HeapShift;
         public int BlocksHauled;
+        /// <summary>Lit kilns, charcoal pits and bloomeries waiting to be opened: x, y, z, kind (1 kiln, 2 charcoal, 3 bloomery), ready day x100.</summary>
+        public List<long[]> Fires = new List<long[]>();
+        /// <summary>Best pickaxe tier the clan has (the mine only cuts what it can break).</summary>
+        public int PickTier;
+        public int ItemsMade;
         public bool PenReady;
         /// <summary>Captive keys: player uid, or "e:"+entity id.</summary>
         public List<string> Captives = new List<string>();
         public int Captured, Escaped;
+        // ---- Dealings with the Holy Order (0.5.19) ----
+        public OrderTies Order = new OrderTies();
 
         public int Population => Bodied.Count + OffScreen;
     }
@@ -159,9 +192,11 @@ namespace Wyrmbond.Core
         {
             bodiedStarving = 0;
             double need = c.Population * s.UpkeepPerMemberPerDay * days;
-            if (c.Food >= need) { c.Food -= need; return 0; }
+            if (c.Food >= need) { c.Food -= need; c.HungryDays = 0; return 0; }
             double shortfall = need - c.Food;
             c.Food = 0;
+            c.HungryDays += days;
+            if (c.HungryDays < s.StarveAfterDays) return 0;
             int starve = (int)Math.Ceiling(shortfall / Math.Max(1, s.UpkeepPerMemberPerDay * Math.Max(days, 1)) * 0.25);
             int offDeaths = Math.Min(c.OffScreen, starve);
             c.OffScreen -= offDeaths;
@@ -369,6 +404,54 @@ namespace Wyrmbond.Core
 
         /// <summary>Seconds to dig a block bare-handed.</summary>
         public static double DigSeconds(double resistance, ClanSettings s) => Math.Max(0.5, resistance * s.MineSecondsPerResistance);
+    }
+
+    public enum ForgeStation { Firepit, Kiln, Charcoal, Bloomery }
+
+    /// <summary>Forge yard layout and what the smiths should make next.</summary>
+    public static class ForgeRules
+    {
+        public static int Firepits(int population, ClanSettings s)
+        {
+            if (population < s.ForgeAtPopulation) return 0;
+            int n = 1 + population / Math.Max(1, s.MembersPerFirepit);
+            return s.MaxFirepits > 0 ? Math.Min(n, s.MaxFirepits) : n;
+        }
+
+        /// <summary>Station spot i of a kind, relative to the totem. Rows run north-south in the yard west of camp, 3 apart.</summary>
+        public static (int dx, int dz) Spot(ForgeStation kind, int i, ClanSettings s)
+        {
+            int col = kind switch { ForgeStation.Firepit => 0, ForgeStation.Kiln => -4, ForgeStation.Charcoal => -8, _ => -12 };
+            int row = (i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * 3; // 0, 3, -3, 6, -6 ...
+            return (-s.ForgeOffset + col, row);
+        }
+
+        public static int Spots(ForgeStation kind, int population, ClanSettings s) => kind switch
+        {
+            ForgeStation.Firepit => Firepits(population, s),
+            ForgeStation.Bloomery => population >= s.ForgeAtPopulation * 3 ? 1 + population / 40 : 0,
+            _ => Math.Max(1, Firepits(population, s) / 2 + 1),
+        };
+
+        /// <summary>
+        /// What to make next, most urgent first: tools for the work the clan does, then a firestarter, then ingots of every
+        /// metal it has ore for. Keys are item globs; counts are what it wants on hand.
+        /// </summary>
+        public static List<(string Key, int Want)> Goals(int population, Func<string, int> have, IEnumerable<string> oreMetals, ClanSettings s)
+        {
+            var goals = new List<(string, int)>();
+            if (population < s.ForgeAtPopulation) return goals;
+            int tools = Math.Max(1, population * s.ToolsPerTenMembers / 10);
+            foreach (var t in new[] { "game:knife-*", "game:axe-*", "game:pickaxe-*", "game:shovel-*" })
+                if (have(t) < (t == "game:knife-*" || t == "game:shovel-*" ? Math.Max(1, tools / 3) : tools)) goals.Add((t, t == "game:knife-*" || t == "game:shovel-*" ? Math.Max(1, tools / 3) : tools));
+            if (have("game:firestarter") < 1 + population / 15) goals.Add(("game:firestarter", 1 + population / 15));
+            foreach (var metal in oreMetals)
+            {
+                int want = population * s.IngotsPerMember;
+                if (have("game:ingot-" + metal) < want) goals.Add(("game:ingot-" + metal, want));
+            }
+            return goals;
+        }
     }
 
     public static class CaptiveRules

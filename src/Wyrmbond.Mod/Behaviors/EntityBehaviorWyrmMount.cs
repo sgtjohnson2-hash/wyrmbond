@@ -163,9 +163,7 @@ namespace Wyrmbond.Mod.Behaviors
             persistentDone = true;
             sapi.Event.EnqueueMainThreadTask(() =>
             {
-                var list = entity.SidedProperties?.Behaviors;
-                if (list == null) return;
-                list.RemoveAll(b => b.PropertyName() == "despawn" || b.PropertyName() == "grow");
+                Persist.Strip(entity, alsoGrow: true);
             }, "wyrmbond-persist");
         }
 
@@ -174,7 +172,7 @@ namespace Wyrmbond.Mod.Behaviors
 
         public override void OnInteract(EntityAgent byEntity, ItemSlot itemslot, Vec3d hitPosition, EnumInteractMode mode, ref EnumHandling handled)
         {
-            if (mode != EnumInteractMode.Interact || !entity.Alive || byEntity is not EntityPlayer eplr) return;
+            if (mode != EnumInteractMode.Interact || !entity.Alive || byEntity is not EntityPlayer eplr || EntityBehaviorDragonMind.IsBlightedDragon(entity)) return;
             var player = eplr.Player;
             var cfg = Cfg;
 
@@ -285,7 +283,7 @@ namespace Wyrmbond.Mod.Behaviors
         public override void OnEntityReceiveDamage(DamageSource damageSource, ref float damage)
         {
             base.OnEntityReceiveDamage(damageSource, ref damage);
-            if (sapi == null || damage <= 0) return;
+            if (sapi == null || damage <= 0 || EntityBehaviorDragonMind.IsBlightedDragon(entity)) return;
 
             var attacker = damageSource.GetCauseEntity();
             if (attacker != null)

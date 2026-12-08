@@ -80,11 +80,22 @@ public class ClanTests
     [Fact]
     public void HungerKillsOffScreenFirst()
     {
-        var c = new ClanState { OffScreen = 10, Bodied = new List<long> { 1, 2 }, Food = 0 };
+        var c = new ClanState { OffScreen = 10, Bodied = new List<long> { 1, 2 }, Food = 0, HungryDays = s.StarveAfterDays };
         int died = ClanRules.Upkeep(c, 1, s, out int bodied);
         Assert.True(died > 0);
         Assert.Equal(0, bodied);
         Assert.Equal(10 - died, c.OffScreen);
+    }
+
+    [Fact]
+    public void NewHungryClanDoesNotStarveAtOnce()
+    {
+        var c = new ClanState { OffScreen = 8, Food = 0 };
+        for (int i = 0; i < 12; i++) Assert.Equal(0, ClanRules.Upkeep(c, 0.25, s, out int b) + b);
+        Assert.Equal(3, c.HungryDays, 3);
+        c.Food = 1000;
+        ClanRules.Upkeep(c, 0.25, s, out _);
+        Assert.Equal(0, c.HungryDays);
     }
 
     [Fact]
@@ -208,5 +219,36 @@ public class MineAndCaptiveTests
         Assert.False(CaptiveRules.SlaveSlipsAway(true, 1, 1, 0));
         Assert.True(CaptiveRules.SlaveSlipsAway(false, 0.05, 1, 0.01));
         Assert.False(CaptiveRules.SlaveSlipsAway(false, 0.05, 1, 0.5));
+    }
+}
+
+public class ForgeTests
+{
+    readonly ClanSettings s = new ClanSettings();
+
+    [Fact]
+    public void FirepitsGrowWithoutLimit()
+    {
+        Assert.Equal(0, ForgeRules.Firepits(s.ForgeAtPopulation - 1, s));
+        Assert.True(ForgeRules.Firepits(400, s) > ForgeRules.Firepits(40, s));
+        Assert.Equal(3, ForgeRules.Firepits(400, new ClanSettings { MaxFirepits = 3 }));
+    }
+
+    [Fact]
+    public void SpotsDontCollide()
+    {
+        var all = new HashSet<(int, int)>();
+        foreach (ForgeStation k in Enum.GetValues(typeof(ForgeStation)))
+            for (int i = 0; i < 20; i++) Assert.True(all.Add(ForgeRules.Spot(k, i, s)));
+    }
+
+    [Fact]
+    public void ToolsBeforeIngots()
+    {
+        var goals = ForgeRules.Goals(20, _ => 0, new[] { "copper" }, s);
+        Assert.StartsWith("game:knife", goals[0].Key);
+        Assert.Equal("game:ingot-copper", goals[^1].Key);
+        var stocked = ForgeRules.Goals(20, k => 999, new[] { "copper" }, s);
+        Assert.Empty(stocked);
     }
 }

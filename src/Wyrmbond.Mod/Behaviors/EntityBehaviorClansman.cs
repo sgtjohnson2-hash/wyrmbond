@@ -8,7 +8,7 @@ using Wyrmbond.Mod.Systems;
 
 namespace Wyrmbond.Mod.Behaviors
 {
-    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul }
+    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul, Forge, Parley }
 
     /// <summary>
     /// Server-side, on Fantasy Creatures orks. Dormant until the ork belongs to a clan. Carries out one job at a time,
@@ -71,7 +71,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (persisted || entity.Api.Side != EnumAppSide.Server) return;
             persisted = true;
             entity.Api.Event.EnqueueMainThreadTask(() =>
-                entity.SidedProperties?.Behaviors?.RemoveAll(b => b.PropertyName() == "despawn"), "wyrmbond-clanpersist");
+                Persist.Strip(entity, alsoGrow: false), "wyrmbond-clanpersist");
         }
 
         bool Veto(IAiTask task)
@@ -90,8 +90,30 @@ namespace Wyrmbond.Mod.Behaviors
             // Never fight clan kin, unless a split made them enemies (different clan id).
             var t = TaskTargets.Of(task);
             if (t != null && t.WatchedAttributes.GetInt(ClanKey) == ClanId) return false;
+            // Holy Order men: only when the clan is at odds with the Order, on a raid or battle, or they trespass (0.5.19).
+            // An envoy never starts a fight.
+            if (t != null && TaskTargets.IsTargeting(task) && t.Code?.Domain == "holyorder" && t is not EntityPlayer)
+            {
+                if (Job == ClanJob.Parley) return false;
+                var sys = WyrmbondSystem.Instance?.Clans;
+                var clan = sys?.Get(ClanId);
+                if (clan != null && !sys.IsEnemyOf(clan, t, raiding: Job == ClanJob.Raid)) return false;
+            }
             // Working orks don't wander off.
             if (Job != ClanJob.None && TaskTargets.IsWander(task)) return false;
+            // Smiths, miners and haulers don't run off after distant foes; they fight what comes close.
+            if (Job is ClanJob.Forge or ClanJob.Mine or ClanJob.Haul && TaskTargets.IsAttack(task) && t != null && t.Pos.SquareDistanceTo(entity.Pos) > 12 * 12) return false;
+            // Idle orks wander only inside their land.
+            if (TaskTargets.IsWander(task))
+            {
+                var clan = WyrmbondSystem.Instance?.Clans?.Get(ClanId);
+                if (clan != null)
+                {
+                    double r = Wyrmbond.Core.ClanRules.TerritoryRadius(clan, cfg);
+                    double dx = entity.Pos.X - clan.X, dz = entity.Pos.Z - clan.Z;
+                    if (dx * dx + dz * dz > r * r) return false;
+                }
+            }
             return true;
         }
 
@@ -121,14 +143,19 @@ namespace Wyrmbond.Mod.Behaviors
             if (sys == null || WyrmbondSystem.Config?.EnableOrkClans != true) { Finish(); return; }
 
             // Give up on a job that's taking far too long (blocked path, unreachable target).
-            if (entity.World.ElapsedMilliseconds - JobStartMs > 120000) { sys.JobFailed(this); Finish(); return; }
-            if (TaskTargets.InCombat(entity) && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort) return; // fight first, work later
+            // Raids, battles and envoys run on the clan's own clock (ManageRaid / the Order dealings), not this one.
+            if (entity.World.ElapsedMilliseconds - JobStartMs > (Job switch { ClanJob.Forge => 900000, ClanJob.Raid or ClanJob.Parley => 1800000, _ => 120000 })) { sys.JobFailed(this); Finish(); return; }
+            // Fight first, work later, but only a fight that's right here: a seek task locked on something far off
+            // (before 0.5.11) kept smiths "in combat" and idle for the whole job.
+            var foe = TaskTargets.ActiveTarget(entity);
+            if (foe != null && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort && Job != ClanJob.Parley && foe.Pos.SquareDistanceTo(entity.Pos) < 10 * 10) return;
 
             sys.Work(this, step, ref workAccum);
         }
 
         public override void OnEntityDeath(DamageSource damageSourceForDeath)
         {
+            if (entity.Api.Side == EnumAppSide.Server) Crafting.OrkPack.Of(entity).Spill();
             var carried = entity.Api.Side == EnumAppSide.Server ? Carried : null;
             if (carried != null) entity.World.SpawnItemEntity(carried, entity.Pos.XYZ);
             Carried = null;

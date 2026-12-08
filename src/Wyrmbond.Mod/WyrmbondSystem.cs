@@ -30,6 +30,7 @@ namespace Wyrmbond.Mod
         public LairSystem Lairs;
         public WarbandDirector Warbands;
         public OrkClanSystem Clans;
+        public WorldKeeper Keeper;
         public DragonSystem Dragons;
         public LoadGovernor Governor;
         readonly List<string> injectionReport = new();
@@ -64,6 +65,12 @@ namespace Wyrmbond.Mod
             });
         }
 
+        public override void Dispose()
+        {
+            WorldKeeper.Uninstall();
+            base.Dispose();
+        }
+
         public override void StartServerSide(ICoreServerAPI api)
         {
             sapi = api;
@@ -74,9 +81,28 @@ namespace Wyrmbond.Mod
             // Always constructed so saved clans survive; it does nothing while EnableOrkClans is false.
             Clans = new OrkClanSystem(api, () => Config);
             Dragons = new DragonSystem(api, () => Config);
+            Keeper = new WorldKeeper(api, () => Config);
+            if (Config.KeepWorldAlive) KeepWorldRunning(api);
             RegisterCommands(api);
             var channel = api.Network.GetChannel("wyrmbond");
             api.Event.PlayerJoin += plr => channel.SendPacket(new ConfigPacket { Json = Newtonsoft.Json.JsonConvert.SerializeObject(Config) }, plr);
+        }
+
+        /// <summary>PassTimeWhenEmpty isn't in the public API, so set it on the server's config object by name (in memory only).</summary>
+        static void KeepWorldRunning(ICoreServerAPI api)
+        {
+            try
+            {
+                var cfg = api.Server.Config;
+                var prop = cfg?.GetType().GetProperty("PassTimeWhenEmpty");
+                if (prop == null) { api.Logger.Warning("[wyrmbond] Can't find PassTimeWhenEmpty; set it to true in serverconfig.json or the world pauses while nobody is online."); return; }
+                if (!(bool)prop.GetValue(cfg))
+                {
+                    prop.SetValue(cfg, true);
+                    api.Logger.Notification("[wyrmbond] PassTimeWhenEmpty switched on so clans and dragons keep living while nobody is online (KeepWorldAlive).");
+                }
+            }
+            catch (Exception e) { api.Logger.Warning("[wyrmbond] Could not switch on PassTimeWhenEmpty: {0}", e.Message); }
         }
 
         static readonly Newtonsoft.Json.JsonSerializerSettings JsonSettings = new() { ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace };
@@ -303,7 +329,12 @@ namespace Wyrmbond.Mod
                     .WithDescription("List dragon lairs (admin)")
                     .RequiresPrivilege(Privilege.controlserver)
                     .HandleWith(_ => TextCommandResult.Success(Lairs.Lairs.Count == 0 ? "No lairs." :
-                        string.Join("\n", Lairs.Lairs.Select(l => $"{l.DragonCode} #{l.EntityId} at {l.X:0} {l.Y:0} {l.Z:0}"))))
+                        string.Join("\n", Lairs.Lairs.Select(l =>
+                        {
+                            var e = api.World.GetEntityById(l.EntityId);
+                            string state = e == null ? "dragon not loaded" : $"dragon {(e.Alive ? "alive" : "dead")}, {e.State}, at {e.Pos.X:0} {e.Pos.Y:0} {e.Pos.Z:0}, mind {(e.GetBehavior<EntityBehaviorDragonMind>() != null ? "yes" : "no")}, behaviors: {string.Join(" ", e.SidedProperties?.Behaviors?.Select(b => b.PropertyName()) ?? Array.Empty<string>())}";
+                            return $"{l.DragonCode} #{l.EntityId}, lair at {l.X:0} {l.Y:0} {l.Z:0}: {state}";
+                        }))))
                 .EndSubCommand()
                 .BeginSubCommand("bands")
                     .WithDescription("Show tracked orks/goblins and current warbands (admin)")
@@ -314,12 +345,18 @@ namespace Wyrmbond.Mod
                 .BeginSubCommand("clans")
                     .WithDescription("List ork clans (admin)")
                     .RequiresPrivilege(Privilege.controlserver)
-                    .HandleWith(_ => TextCommandResult.Success($"Load headroom {Governor.Factor:0.00} ({(Governor.Shared ? "shared holyorder governor" : "local measurement")})\n" + Clans.Describe()))
+                    .HandleWith(_ => TextCommandResult.Success($"Load headroom {Governor.Factor:0.00} ({(Governor.Shared ? "shared holyorder governor" : "local measurement")}). Keep-alive {Keeper?.Status}\n" + Clans.Describe()))
                 .EndSubCommand()
                 .BeginSubCommand("foundclan")
                     .WithDescription("Make the wild orks within 32 blocks of you found a clan (admin, for testing)")
                     .RequiresPrivilege(Privilege.controlserver)
                     .HandleWith(args => FoundHere(api, args))
+                .EndSubCommand()
+                .BeginSubCommand("testsite")
+                    .WithDescription("Testing only (admin): spawn Fantasy Creatures orks near you and found a clan, plus one wild dragon. Creatures only act while a player is within 128 blocks.")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .WithArgs(parsers.OptionalInt("orks", 8), parsers.OptionalBool("dragon", "true"), parsers.OptionalInt("x", int.MinValue), parsers.OptionalInt("z", int.MinValue))
+                    .HandleWith(args => TestSite(api, args))
                 .EndSubCommand()
                 .BeginSubCommand("disband")
                     .WithDescription("Disband an ork clan; its orks go wild again (admin)")
@@ -347,6 +384,114 @@ namespace Wyrmbond.Mod
                     .WithArgs(parsers.Double("up"), parsers.Double("forward"), parsers.OptionalDouble("side", 0))
                     .HandleWith(args => Seat(args))
                 .EndSubCommand();
+        }
+
+        /// <summary>
+        /// Test tool, not gameplay: puts orks and a dragon where an admin is standing, because the game only spawns creatures
+        /// near players and only runs their AI within 128 blocks of one.
+        /// </summary>
+        TextCommandResult TestSite(ICoreServerAPI api, TextCommandCallingArgs args)
+        {
+            int orks = Math.Max(0, (int)args[0]);
+            bool dragon = (bool)args[1];
+            int ax = (int)args[2], az = (int)args[3];
+            var plr = args.Caller.Player?.Entity;
+            Vec3d at;
+            if (ax != int.MinValue && az != int.MinValue) at = new Vec3d(ax + 0.5, 0, az + 0.5);
+            else if (plr != null) at = plr.Pos.XYZ;
+            else { var sp = api.World.DefaultSpawnPosition; at = new Vec3d(sp.X, 0, sp.Z); }
+            int dim = plr?.Pos.Dimension ?? 0;
+            if (plr != null && ax == int.MinValue) return TextCommandResult.Success(SpawnTestSite(api, at, dim, orks, dragon));
+            // From the console (or for a far spot): load the chunks first, spawn once they're in, and keep them loaded.
+            Keeper.LoadThen(at, 2, () =>
+            {
+                string msg = SpawnTestSite(api, at, dim, orks, dragon);
+                api.Logger.Notification("[wyrmbond] testsite at {0:0} {1:0}: {2}", at.X, at.Z, msg.Replace("\n", " "));
+            });
+            return TextCommandResult.Success($"Loading the chunks around {at.X:0} {at.Z:0} (absolute block coordinates); the result goes to the server log. With no player online they stay alive only if KeepWorldAlive is on ({Keeper.Status}).");
+        }
+
+        /// <summary>
+        /// Test tool, not gameplay: puts orks and a dragon at a spot, because the game only spawns creatures near players.
+        /// </summary>
+        string SpawnTestSite(ICoreServerAPI api, Vec3d at, int dim, int orks, bool dragon)
+        {
+            var sb = new StringBuilder();
+            EntityProperties Pick(List<string> globs) => api.World.EntityTypes.FirstOrDefault(t => Glob.MatchAny(globs, t.Code.ToString()) && !t.Code.Path.Contains("baby"));
+            Entity SpawnAt(EntityProperties type, double dx, double dz)
+            {
+                int x = (int)(at.X + dx), z = (int)(at.Z + dz);
+                int y = OrkClanSystem.SolidGroundY(api.World.BlockAccessor, x, z, dim) + 1;
+                var e = api.World.ClassRegistry.CreateEntity(type);
+                e.Pos.SetPos(x + 0.5, y, z + 0.5);
+                e.Pos.Dimension = dim;
+                e.PositionBeforeFalling.Set(e.Pos.X, e.Pos.Y, e.Pos.Z);
+                api.World.SpawnEntity(e);
+                return e;
+            }
+            if (orks > 0)
+            {
+                var type = Pick(Config.ClanOrkCodes);
+                if (type == null) sb.AppendLine("No entity type matches ClanOrkCodes. Run /wyrmbond scan and fix the codes in ModConfig/wyrmbond.json.");
+                else
+                {
+                    var spawned = new List<Entity>();
+                    for (int i = 0; i < orks; i++)
+                    {
+                        double a = i * 2 * Math.PI / orks;
+                        spawned.Add(SpawnAt(type, 20 + 3 * Math.Cos(a), 3 * Math.Sin(a)));
+                    }
+                    sb.AppendLine($"Spawned {orks} {type.Code} 20 blocks east.");
+                    if (Config.EnableOrkClans)
+                    {
+                        var c = Clans.Found(spawned, null);
+                        if (c != null) sb.AppendLine($"They founded {c.Name} (#{c.Id}) at {c.X:0} {c.Y:0} {c.Z:0}. Watch with /wyrmbond clans.");
+                    }
+                }
+            }
+            if (dragon)
+            {
+                var type = Pick(Config.TameableDragonCodes);
+                if (type == null) sb.AppendLine("No entity type matches TameableDragonCodes. Run /wyrmbond scan.");
+                else
+                {
+                    // 200 blocks out, in the direction farthest from the Holy Order's lands; its chunks are loaded first so
+                    // it lands on the real surface (an unloaded column reads as height 0 and it spawned at bedrock).
+                    var (ddx, ddz) = AwayFromOthers(api, at, 200);
+                    var spot = new Vec3d(at.X + ddx, 0, at.Z + ddz);
+                    Keeper.LoadThen(spot, 1, () =>
+                    {
+                        int x = (int)spot.X, z = (int)spot.Z;
+                        int y = OrkClanSystem.SolidGroundY(api.World.BlockAccessor, x, z, dim);
+                        if (y <= 2) { api.Logger.Warning("[wyrmbond] testsite: no ground found for the dragon at {0} {1}", x, z); return; }
+                        var e = api.World.ClassRegistry.CreateEntity(type);
+                        e.Pos.SetPos(x + 0.5, y + 1, z + 0.5);
+                        e.Pos.Dimension = dim;
+                        e.PositionBeforeFalling.Set(e.Pos.X, e.Pos.Y, e.Pos.Z);
+                        api.World.SpawnEntity(e);
+                        api.Logger.Notification("[wyrmbond] testsite: {0} spawned at {1} {2} {3}", type.Code, x, y + 1, z);
+                    });
+                    sb.AppendLine($"A {type.Code} will spawn 200 blocks away at {spot.X:0} {spot.Z:0} once its chunks load (see the log). It claims a lair on solid ground (/wyrmbond lairs, /wyrmbond minds).");
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        /// <summary>Of 8 directions, the one whose point at this distance is farthest from any Holy Order land and other clans.</summary>
+        (double dx, double dz) AwayFromOthers(ICoreServerAPI api, Vec3d at, double dist)
+        {
+            var others = new List<(double x, double z)>();
+            if (api.ObjectCache.TryGetValue("holyorder.territories", out var t) && t is List<double[]> lands)
+                foreach (var l in lands) others.Add((l[0], l[1]));
+            foreach (var c in Clans.Clans) others.Add((c.X, c.Z));
+            (double, double) best = (dist, 0); double bestD = -1;
+            for (int i = 0; i < 8; i++)
+            {
+                double a = i * Math.PI / 4, dx = Math.Cos(a) * dist, dz = Math.Sin(a) * dist;
+                double nearest = others.Count == 0 ? 0 : others.Min(o => (o.x - at.X - dx) * (o.x - at.X - dx) + (o.z - at.Z - dz) * (o.z - at.Z - dz));
+                if (nearest > bestD) { bestD = nearest; best = (dx, dz); }
+            }
+            return best;
         }
 
         TextCommandResult FoundHere(ICoreServerAPI api, TextCommandCallingArgs args)

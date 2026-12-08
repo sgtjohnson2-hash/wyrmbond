@@ -23,7 +23,7 @@ namespace Wyrmbond.Mod.Behaviors
     /// Nothing is created from nothing: hoards are items that were lying in the world or given to it, eggs need food the
     /// dragon hunted (or its owner fed it), and young are smaller and weaker, never stronger.
     /// </summary>
-    public class EntityBehaviorDragonMind : EntityBehavior
+    public partial class EntityBehaviorDragonMind : EntityBehavior
     {
         public const string Code = "wyrmbond.mind";
         public const string WatchKey = "wyrmbondMind";
@@ -122,7 +122,7 @@ namespace Wyrmbond.Mod.Behaviors
             persistentDone = true;
             sapi.Event.EnqueueMainThreadTask(() =>
             {
-                entity.SidedProperties?.Behaviors?.RemoveAll(b => b.PropertyName() == "despawn" || b.PropertyName() == "grow");
+                Persist.Strip(entity, alsoGrow: true);
             }, "wyrmbond-persist-mind");
         }
 
@@ -243,7 +243,20 @@ namespace Wyrmbond.Mod.Behaviors
             if (attacker == null || attacker == entity) return;
             string key = KeyOf(attacker);
             hurtByMs[key] = entity.World.ElapsedMilliseconds;
+            NoteAttacker(attacker);
             DragonRules.Hurt(Mind, key, damage, D.OpinionPerDamage, D);
+            // An ork's blow counts against its whole clan: neighbours that pick a fight lose the peace.
+            int clanId = attacker.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
+            if (clanId > 0)
+            {
+                hurtByMs["clan:" + clanId] = entity.World.ElapsedMilliseconds;
+                DragonRules.Hurt(Mind, "clan:" + clanId, damage, D.OpinionPerDamage, D);
+            }
+            if (attacker.Code.Domain == "holyorder")
+            {
+                hurtByMs["order"] = entity.World.ElapsedMilliseconds;
+                DragonRules.Hurt(Mind, "order", damage, D.OpinionPerDamage, D);
+            }
             dirty = true;
             WyrmbondSystem.Instance?.Dragons?.KinHurt(this, attacker, damage);
         }
@@ -285,14 +298,15 @@ namespace Wyrmbond.Mod.Behaviors
         public void AddFood(double amount)
         {
             if (amount <= 0) return;
-            Mind.Food += amount;
+            // A full dragon holds what one clutch needs; the rest of a big kill is wasted.
+            Mind.Food = Math.Min(D.FoodPerEgg, Mind.Food + amount);
             dirty = true;
         }
 
         public override void OnInteract(EntityAgent byEntity, ItemSlot itemslot, Vec3d hitPosition, EnumInteractMode mode, ref EnumHandling handled)
         {
             // Tribute to dragons that don't bargain (the hostile ones). Bargaining dragons route tribute here themselves.
-            if (sapi == null || mode != EnumInteractMode.Interact || !entity.Alive || !Cfg.EnableDragonMinds) return;
+            if (sapi == null || mode != EnumInteractMode.Interact || !entity.Alive || !Cfg.EnableDragonMinds || Blighted) return;
             if (entity.HasBehavior<EntityBehaviorDragonBargain>()) return;
             if (byEntity is not EntityPlayer eplr || eplr.Player is not IServerPlayer player || itemslot.Itemstack == null) return;
             int value = BargainRules.ValueOf(itemslot.Itemstack.Collectible.Code.ToString(), Cfg.Bargain);
@@ -305,6 +319,42 @@ namespace Wyrmbond.Mod.Behaviors
         }
 
         // ---------------- AI gating ----------------
+        /// <summary>
+        /// A dragon living next to an ork clan learns to leave it be, as big predators leave a well-armed neighbour alone:
+        /// its orks aren't prey unless the clan has hurt the dragon lately or the dragon holds a grudge against it.
+        /// False = don't attack this target.
+        /// </summary>
+        bool LeavesNeighbourBe(Entity target)
+        {
+            if (IsMurmur(target)) return true; // blighted orks, thralls: never spared
+            if (InVendettaWith(target)) return true;
+            // Orks: with DragonsSpareOrks every clan's orks (and wild orks) are left alone; otherwise only neighbour clans.
+            int clanId = target.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
+            bool ork = clanId > 0 || Glob.MatchAny(Cfg.OrkCodes, target.Code.ToString());
+            if (ork)
+            {
+                string ck = clanId > 0 ? "clan:" + clanId : null;
+                if (HurtRecently(KeyOf(target)) || (ck != null && HurtRecently(ck))) return true;
+                if (ck != null && Mind.Opinions.TryGetValue(ck, out var op) && op <= D.GrudgeAt) return true;
+                if (D.SpareOrks) return false;
+                if (clanId <= 0 || D.NeighbourClanRange <= 0) return true;
+                var clan = WyrmbondSystem.Instance?.Clans?.Get(clanId);
+                if (clan == null) return true;
+                var home = Nest ?? entity.Pos.XYZ;
+                double dx = clan.X - home.X, dz = clan.Z - home.Z;
+                return dx * dx + dz * dz > D.NeighbourClanRange * D.NeighbourClanRange;
+            }
+            // People of the Holy Order on their own land: a settlement that size is left alone unless it picks a fight.
+            if (D.SpareOrderLand && target is not EntityPlayer && target.Code.Domain == "holyorder")
+            {
+                if (HurtRecently(KeyOf(target)) || HurtRecently("order")) return true;
+                if (Mind.Opinions.TryGetValue("order", out var op) && op <= D.GrudgeAt) return true;
+                var clans = WyrmbondSystem.Instance?.Clans;
+                if (clans != null && clans.InOrderLand(target.Pos.X, target.Pos.Z, target.Pos.Dimension)) return false;
+            }
+            return true;
+        }
+
         bool HurtRecently(string key, double seconds = 30) =>
             key != null && hurtByMs.TryGetValue(key, out var t) && entity.World.ElapsedMilliseconds - t < seconds * 1000;
 
@@ -313,9 +363,11 @@ namespace Wyrmbond.Mod.Behaviors
             if (!Cfg.EnableDragonMinds) return true;
             if (IsYoung && Age < D.FightAtAge && TaskTargets.IsAttack(task)) return false;
             if (IsYoung && TaskTargets.IsWander(task) && FollowTarget() != null) return false;
+            if (Blighted) return BlightedMayDo(task);
             if (Bonded) return true; // the mount behavior governs bonded dragons
 
             var target = TaskTargets.Of(task);
+            if (target != null && TaskTargets.IsAttack(task) && !LeavesNeighbourBe(target)) return false;
             if (target is not EntityPlayer plr || !TaskTargets.IsTargeting(task)) return true;
             string key = plr.PlayerUID;
             if (HurtRecently(key)) return true;
@@ -350,6 +402,7 @@ namespace Wyrmbond.Mod.Behaviors
         // ---------------- ticking ----------------
         public override void OnGameTick(float dt)
         {
+            if (sapi != null && unstickTo != null) FlyHome();
             if (capi != null)
             {
                 if (!IsYoung) return;
@@ -370,9 +423,13 @@ namespace Wyrmbond.Mod.Behaviors
 
             if (DragonRules.Decay(Mind, entity.World.Calendar.TotalDays, D)) dirty = true;
             if (IsYoung) TickYoung();
-            HuntGrudges();
-            TickNest();
-            if (speechAccum > 5) { speechAccum = 0; GreetNearby(); }
+            if (!Blighted) HuntGrudges();
+            if (!Blighted) TickVendetta();
+            bool blightBusy = vendettaGroup == null && TickBlight();
+            if (vendettaGroup == null && !blightBusy && !Blighted) HuntForFood();
+            if (!Blighted) TickNest();
+            if (vendettaGroup == null && !blightBusy) Unstick();
+            if (speechAccum > 5) { speechAccum = 0; if (!Blighted) GreetNearby(); }
             if (hoardAccum > D.HoardScanSeconds) { hoardAccum = 0; TickHoard(); }
             else if (hoardTargetId != 0) TickHoard();
             if (dirty) Save();
@@ -439,6 +496,109 @@ namespace Wyrmbond.Mod.Behaviors
             TaskTargets.Alert(entity, worst.Entity);
             if (worst.Entity.Pos.DistanceTo(entity.Pos) > 12)
                 entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(worst.Entity.Pos.XYZ, 0.05f, 4, 4, vetoAttack: false, reason: "grudge", pathfind: true);
+        }
+
+        long preyId; double lastPreySearchMs = -1e9, lastNoPreyLogMs = -1e9;
+
+        /// <summary>
+        /// A hungry dragon hunts: it picks the nearest game animal around its lair or nest, flies at it and lets its own
+        /// attack AI do the killing. Food comes only from what it kills (see DragonSystem). Neighbour clans are left alone.
+        /// </summary>
+        Vec3d herdTarget;
+        double herdUntilMs;
+
+        void HuntForFood()
+        {
+            if (Bonded || (IsYoung && Age < D.FightAtAge) || Mind.Food >= D.FoodPerEgg || TaskTargets.InCombat(entity)) return;
+            double now = entity.World.ElapsedMilliseconds;
+            var prey = preyId != 0 ? entity.World.GetEntityById(preyId) : null;
+            if (prey == null || !prey.Alive)
+            {
+                preyId = 0;
+                // Flying to a herd Living Wild told it about: search again on arrival.
+                if (herdTarget != null && now < herdUntilMs)
+                {
+                    if (entity.Pos.XYZ.HorizontalSquareDistanceTo(herdTarget) > 40 * 40)
+                    {
+                        entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(herdTarget.AddCopy(0, 12, 0), 0.05f, 8, 6, vetoAttack: false, reason: "hunt", pathfind: false);
+                        return;
+                    }
+                    herdTarget = null; lastPreySearchMs = 0;
+                }
+                if (now - lastPreySearchMs < D.HuntSearchSeconds * 1000) return;
+                lastPreySearchMs = now;
+                var lair = entity.WatchedAttributes.GetTreeAttribute("wyrmbondLair");
+                var home = Nest ?? (lair != null ? new Vec3d(lair.GetDouble("x"), lair.GetDouble("y"), lair.GetDouble("z")) : entity.Pos.XYZ);
+                var codes = Cfg.DragonPreyCodes;
+                bool IsPrey(Entity e) => e.Alive && e != entity && e is not EntityPlayer && Glob.MatchAny(codes, e.Code.ToString()) && LeavesNeighbourBe(e);
+                // Around where it is first, then around home.
+                prey = entity.World.GetNearestEntity(entity.Pos.XYZ, (float)D.HuntRange, (float)D.HuntRange, IsPrey)
+                    ?? entity.World.GetNearestEntity(home, (float)D.HuntRange, (float)D.HuntRange, IsPrey);
+                if (prey == null && herdTarget == null)
+                {
+                    // Living Wild (soft dependency) knows where herds live, well beyond what the dragon can see.
+                    var herd = Systems.LivingWild.NearestHerd(sapi, home.X, home.Z, D.HuntRange * D.HerdRangeFactor, codes);
+                    if (herd != null)
+                    {
+                        herdTarget = herd.Value.pos; herdUntilMs = now + 240000;
+                        sapi.Logger.Notification("[wyrmbond] {0} is hungry and flies to a herd of {1} at {2:0} {3:0}", Name, herd.Value.count, herdTarget.X, herdTarget.Z);
+                        return;
+                    }
+                }
+                if (prey == null)
+                {
+                    if (now - lastNoPreyLogMs > 600000) { lastNoPreyLogMs = now; sapi.Logger.Notification("[wyrmbond] {0} is hungry ({1:0}/{2:0}) but finds no prey within {3:0} blocks of itself ({4:0} {5:0}) or home ({6:0} {7:0})", Name, Mind.Food, D.FoodPerEgg, D.HuntRange, entity.Pos.X, entity.Pos.Z, home.X, home.Z); }
+                    return;
+                }
+                preyId = prey.EntityId;
+                sapi.Logger.Notification("[wyrmbond] {0} hunts {1} #{2}", Name, prey.Code, prey.EntityId);
+            }
+            TaskTargets.Alert(entity, prey);
+            if (prey.Pos.DistanceTo(entity.Pos) > 6)
+                entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(prey.Pos.XYZ, 0.05f, 3, 6, vetoAttack: false, reason: "hunt", pathfind: false);
+        }
+
+        Vec3d stillAt, unstickTo; double stillSinceMs, unstickUntilMs;
+
+        /// <summary>
+        /// For a dragon that ignores the walk order (a Fantasy Creatures flyer hanging in the air): it flies home under its
+        /// own motion for up to 30 s, at a dragon's ordinary flying pace. No teleport.
+        /// </summary>
+        void FlyHome()
+        {
+            if (unstickTo == null) return;
+            if (entity.World.ElapsedMilliseconds > unstickUntilMs || TaskTargets.InCombat(entity)) { unstickTo = null; return; }
+            var d = unstickTo.SubCopy(entity.Pos.XYZ);
+            double len = d.Length();
+            if (len < 4) { unstickTo = null; return; }
+            double v = 0.06; // blocks per tick (about 1.8 blocks/s)
+            entity.Pos.Motion.Set(d.X / len * v, Math.Clamp(d.Y / len * v, -0.08, 0.08), d.Z / len * v);
+        }
+
+        /// <summary>
+        /// A dragon that hasn't moved a block in 3 minutes with nothing to do (Fantasy Creatures' flyers can hang in the air
+        /// once their flight task ends) heads for home: its lair, its nest, or its mate.
+        /// </summary>
+        void Unstick()
+        {
+            if (Bonded || TaskTargets.InCombat(entity)) { stillAt = null; return; }
+            double now = entity.World.ElapsedMilliseconds;
+            var p = entity.Pos.XYZ;
+            if (stillAt == null || stillAt.SquareDistanceTo(p) > 1) { stillAt = p; stillSinceMs = now; return; }
+            if (now - stillSinceMs < 180000) return;
+            stillSinceMs = now;
+            var lair = entity.WatchedAttributes.GetTreeAttribute("wyrmbondLair");
+            Vec3d home = lair != null ? new Vec3d(lair.GetDouble("x"), lair.GetDouble("y"), lair.GetDouble("z")) : Nest;
+            if (home == null && Mind.MateId != 0) home = entity.World.GetEntityById(Mind.MateId)?.Pos.XYZ;
+            if (home == null)
+            {
+                // Nowhere to go: come down to the ground below.
+                int gy = entity.World.BlockAccessor.GetRainMapHeightAt((int)p.X, (int)p.Z);
+                home = new Vec3d(p.X, gy + 1, p.Z);
+            }
+            unstickTo = home; unstickUntilMs = now + 30000;
+            sapi.Logger.Notification("[wyrmbond] {0} had hung still at {1:0} {2:0} {3:0} for 3 minutes ({4}); heading for {5:0} {6:0} {7:0}", Name, p.X, p.Y, p.Z, entity.Code.Path, home.X, home.Y, home.Z);
+            entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(home, 0.04f, 4, 30, vetoAttack: false, reason: "unstick", pathfind: false);
         }
 
         void TickNest()
@@ -552,7 +712,7 @@ namespace Wyrmbond.Mod.Behaviors
         // ---------------- speech ----------------
         public bool SayTo(IServerPlayer player, string topic, Attitude att, bool force = false)
         {
-            if (player == null || !Cfg.EnableDragonMinds) return false;
+            if (player == null || !Cfg.EnableDragonMinds || Blighted) return false;
             long now = entity.World.ElapsedMilliseconds;
             if (!force && lastSpokeMs.TryGetValue(player.PlayerUID, out var last) && now - last < D.SpeechCooldownSeconds * 1000) return false;
             string line = DragonVoice.Line(topic, att, entity.World.Rand, Name, player.PlayerName, this);

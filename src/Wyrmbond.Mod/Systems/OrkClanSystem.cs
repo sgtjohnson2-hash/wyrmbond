@@ -61,7 +61,9 @@ namespace Wyrmbond.Mod.Systems
             sapi.Event.SaveGameLoaded += Load;
             sapi.Event.GameWorldSave += Save;
             sapi.Event.OnEntityDeath += OnEntityDeath;
+            sapi.Event.OnEntityDespawn += OnEntityDespawn;
             sapi.Event.RegisterGameTickListener(Tick, (int)(cfg().ClanTickSeconds * 1000), 900);
+            InitOrderHooks();
         }
 
         void Load()
@@ -76,6 +78,7 @@ namespace Wyrmbond.Mod.Systems
                 sapi.Logger.Error("[wyrmbond] Could not read ork clans, starting fresh: {0}", e.Message);
                 Clans = new();
             }
+            PublishOrderState();
         }
 
         void Save() => sapi.WorldManager.SaveGame.StoreData(SaveKey, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Clans)));
@@ -143,8 +146,11 @@ namespace Wyrmbond.Mod.Systems
         {
             if (S.BodiedCapPerClan > 0 && clan.Bodied.Count >= S.BodiedCapPerClan) return false;
             if (S.BodiedCapGlobal > 0 && BodiedGlobal >= S.BodiedCapGlobal) return false;
+            if (!CampLoaded(clan)) return false;
+            // A world kept alive without players: the camp's own few always have bodies; more need headroom.
+            if (Cfg.KeepWorldAlive) return clan.Bodied.Count < S.MinBodiesPerClan || Factor >= 0.6;
             if (Factor < 0.6) return false;
-            return CampLoaded(clan) && PlayerNear(clan.X, clan.Y, clan.Z, S.LodDistance);
+            return PlayerNear(clan.X, clan.Y, clan.Z, S.LodDistance);
         }
 
         bool PlayerNear(double x, double y, double z, double range)
@@ -164,27 +170,35 @@ namespace Wyrmbond.Mod.Systems
         /// <summary>Level of detail: under load, orks no player can see go back into the camp as off-screen members.</summary>
         void FoldFarBodies()
         {
-            if (Factor >= 0.4 || NowMs - lastFoldMs < 5000) return;
+            // With the world kept alive, only real overload folds bodies, and each clan keeps its first few.
+            double below = Cfg.KeepWorldAlive ? 0.15 : 0.4;
+            if (Factor >= below || NowMs - lastFoldMs < 5000) return;
             lastFoldMs = NowMs;
-            int budget = Math.Max(4, (int)((0.4 - Factor) * 60));
+            int budget = Math.Max(4, (int)((below - Factor) * 60));
+            int folded = 0;
             foreach (var clan in Clans)
             {
-                foreach (var e in LoadedMembers(clan))
+                var loaded = LoadedMembers(clan);
+                int keep = Cfg.KeepWorldAlive ? S.MinBodiesPerClan : 0;
+                foreach (var e in loaded)
                 {
-                    if (budget <= 0) return;
+                    if (budget <= 0) break;
+                    if (clan.Bodied.Count <= keep) break;
                     var m = e.GetBehavior<EntityBehaviorClansman>();
                     if (m == null || m.Job == ClanJob.Raid || m.Carried != null || TaskTargets.InCombat(e)) continue;
                     if (PlayerNear(e.Pos.X, e.Pos.Y, e.Pos.Z, S.LodDistance)) continue;
                     clan.Bodied.Remove(e.EntityId);
                     clan.OffScreen++;
                     sapi.World.DespawnEntity(e, new EntityDespawnData { Reason = EnumDespawnReason.Removed });
-                    budget--;
+                    budget--; folded++;
                 }
             }
+            if (folded > 0) sapi.Logger.Notification("[wyrmbond] Load headroom {0:0.00}: folded {1} far-off orks into their camps as off-screen members.", Factor, folded);
         }
 
         void ClanTick(ClanState clan)
         {
+            DropBlighted(clan);
             var members = LoadedMembers(clan);
             if (members.Count == 0 && !CampLoaded(clan)) return;
             var rt = Rt(clan);
@@ -198,8 +212,20 @@ namespace Wyrmbond.Mod.Systems
 
             DefendLand(clan, rt, members);
             ManageRaid(clan, members);
+            OrderTick(clan, rt, members);
             ScanStep(clan, rt);
             Stage2Tick(clan, rt, members);
+            Stage3Tick(clan, rt, members);
+
+            // Nobody strays far from the land unless raiding or leading a captive: a hunt or a wander that ran off is called home.
+            double leash = ClanRules.TerritoryRadius(clan, S) + S.LeashBeyondLand;
+            foreach (var e in members)
+            {
+                var cm = e.GetBehavior<EntityBehaviorClansman>();
+                if (cm == null || cm.Job is ClanJob.Raid or ClanJob.Escort or ClanJob.Home or ClanJob.Parley) continue;
+                double dx = e.Pos.X - clan.X, dz = e.Pos.Z - clan.Z;
+                if (dx * dx + dz * dz > leash * leash) cm.Assign(ClanJob.Home);
+            }
 
             // Hand out work, a few members per tick.
             int n = Math.Min(Math.Max(2, (int)(Cfg.ClanMembersPerTick * Factor)), members.Count);
@@ -237,7 +263,7 @@ namespace Wyrmbond.Mod.Systems
             var lead = founders[0];
             var center = at ?? lead.Pos.XYZ;
             var camp = FindRuin(center.AsBlockPos, S.RuinSearchRadius) ?? center.AsBlockPos;
-            int y = sapi.World.BlockAccessor.GetRainMapHeightAt(camp.X, camp.Z);
+            int y = SolidGroundY(sapi.World.BlockAccessor, camp.X, camp.Z, camp.dimension);
             if (y > 0) camp.Y = y + 1;
 
             var clan = new ClanState
@@ -262,6 +288,25 @@ namespace Wyrmbond.Mod.Systems
             }
             sapi.Logger.Notification("[wyrmbond] Ork clan {0} (#{1}) founded by {2} orks at {3:0} {4:0} {5:0}{6}", clan.Name, clan.Id, founders.Count, clan.X, clan.Y, clan.Z, camp == center.AsBlockPos ? "" : " in a ruin");
             return clan;
+        }
+
+        /// <summary>
+        /// The top solid, walkable block of a column: the rain map stops at tree crowns, so leaves, logs and plants are skipped.
+        /// </summary>
+        public static int SolidGroundY(IBlockAccessor ba, int x, int z, int dim = 0)
+        {
+            int y = ba.GetRainMapHeightAt(x, z);
+            var p = new BlockPos(x, y, z, dim);
+            for (; y > 1; y--)
+            {
+                p.Y = y;
+                var b = ba.GetBlock(p);
+                if (b.Id == 0 || b.Replaceable >= 5000 || b.IsLiquid()) continue;
+                if (b.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood or EnumBlockMaterial.Plant) continue;
+                if (!b.SideSolid[BlockFacing.UP.Index]) continue;
+                return y;
+            }
+            return ba.GetRainMapHeightAt(x, z);
         }
 
         void Enlist(Entity e, ClanState clan, string sex, double bornDays)
@@ -344,6 +389,7 @@ namespace Wyrmbond.Mod.Systems
 
             SlaveDay(clan, days);
             ClanRules.Bloodlust(clan, days, S);
+            if (OrderDay(clan, days)) return;
             var intent = ClanRules.DecideWar(clan, Clans, S, out var target);
             if (intent != ClanIntent.Settle && clan.RaidTargetClan == 0)
             {
@@ -413,7 +459,7 @@ namespace Wyrmbond.Mod.Systems
 
         void ManageRaid(ClanState clan, List<Entity> members)
         {
-            if (clan.RaidTargetClan == 0) return;
+            if (clan.RaidTargetClan == 0 || clan.RaidTargetClan == -2) return; // -2: a pitched battle, run by ManageBattle
             var party = members.Where(e => e.GetBehavior<EntityBehaviorClansman>()?.Job == ClanJob.Raid).ToList();
             var target = clan.RaidTargetClan > 0 ? Get(clan.RaidTargetClan) : null;
             bool targetGone = clan.RaidTargetClan > 0 && (target == null || target.Population == 0);
@@ -537,6 +583,7 @@ namespace Wyrmbond.Mod.Systems
         {
             if (e == null || !e.Alive) return false;
             if (e.WatchedAttributes.GetString(EntityBehaviorCaptive.CaptiveKey) == clan.Id.ToString()) return false; // ours already
+            if (IsMurmurFoe(e)) return true; // the blight is everyone's enemy
             if (e is EntityPlayer p)
             {
                 var mode = (p.Player as IServerPlayer)?.WorldData.CurrentGameMode;
@@ -545,7 +592,8 @@ namespace Wyrmbond.Mod.Systems
             }
             int other = e.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             if (other != 0) return other != clan.Id && (other == clan.AtWarWith || clan.Bloodlust >= 60);
-            return Glob.MatchAny(Cfg.ClanEnemyCodes, e.Code.ToString());
+            if (!Glob.MatchAny(Cfg.ClanEnemyCodes, e.Code.ToString())) return false;
+            return raiding || !IsOrderMan(e) || OrderManIsFoe(clan, e);
         }
 
         // ======================= scanning =======================
@@ -647,6 +695,19 @@ namespace Wyrmbond.Mod.Systems
                 double r = ClanRules.TerritoryRadius(clan, S) + 24;
                 rt.Animals = sapi.World.GetEntitiesAround(new Vec3d(clan.X, clan.Y, clan.Z), (float)r, 30,
                     a => a.Alive && Glob.MatchAny(Cfg.HuntableCodes, a.Code.ToString())).Select(a => a.EntityId).ToList();
+                if (rt.Animals.Count == 0)
+                {
+                    // Living Wild (soft dependency) knows where herds live: hunt one that grazes within the clan's leash.
+                    double leash = ClanRules.TerritoryRadius(clan, S) + S.LeashBeyondLand;
+                    var herd = LivingWild.NearestHerd(sapi, clan.X, clan.Z, leash, Cfg.HuntableCodes);
+                    if (herd != null)
+                    {
+                        var camp = new Vec3d(clan.X, clan.Y, clan.Z);
+                        rt.Animals = sapi.World.GetEntitiesAround(herd.Value.pos, 16, 30,
+                            a => a.Alive && Glob.MatchAny(Cfg.HuntableCodes, a.Code.ToString()) && a.Pos.SquareDistanceTo(camp) < leash * leash)
+                            .Select(a => a.EntityId).ToList();
+                    }
+                }
             }
             Entity best = null; double bd = double.MaxValue;
             foreach (var id in rt.Animals)
@@ -745,10 +806,21 @@ namespace Wyrmbond.Mod.Systems
             if (dx * dx + dz * dz <= reach * reach && Math.Abs(dy) <= 3) return true;
             var dir = e.GetBehavior<EntityBehaviorDirected>();
             if (dir == null) return false;
-            if (dir.Failed) { dir.Clear(); JobFailed(m); m.Finish(); return false; }
-            if (!dir.Active) dir.MoveTo(target, speed, (float)Math.Max(1, reach - 0.5), 45, vetoAttack: false, reason: m.Job.ToString().ToLowerInvariant(), pathfind: pathfind);
+            long now = sapi.World.ElapsedMilliseconds;
+            bool straight = straightUntil.TryGetValue(e.EntityId, out var until) && now < until;
+            if (dir.Failed)
+            {
+                dir.Clear();
+                // The pathfinder gives up on long or broken ground (0.5.13 test: smiths stood 56 m from loose stones for good).
+                // Before dropping the job, walk straight at it for 30 s the way an animal would: over steps, around nothing.
+                if (pathfind && !straight) { straightUntil[e.EntityId] = now + 30000; straight = true; }
+                else { straightUntil.Remove(e.EntityId); JobFailed(m); m.Finish(); return false; }
+            }
+            if (!dir.Active) dir.MoveTo(target, speed, (float)Math.Max(1, reach - 0.5), straight ? 30 : 45, vetoAttack: false, reason: m.Job.ToString().ToLowerInvariant(), pathfind: pathfind && !straight);
             return false;
         }
+
+        readonly Dictionary<long, long> straightUntil = new();
 
         static Vec3d Center(BlockPos p) => new Vec3d(p.X + 0.5, p.Y, p.Z + 0.5);
 
@@ -773,6 +845,14 @@ namespace Wyrmbond.Mod.Systems
 
                 case ClanJob.Haul:
                     WorkHaul(m, clan, dt, ref accum);
+                    return;
+
+                case ClanJob.Forge:
+                    WorkForge(m, clan, dt);
+                    return;
+
+                case ClanJob.Parley:
+                    WorkParley(m, clan, dt);
                     return;
 
                 case ClanJob.Home:
@@ -888,6 +968,7 @@ namespace Wyrmbond.Mod.Systems
 
                 case ClanJob.Raid:
                 {
+                    if (m.TargetEntityId == -2) { WorkBattle(m, clan); return; }
                     if (m.TargetEntityId == -1)
                     {
                         if (clan.RaidTargetClan != -1) { m.Assign(ClanJob.Home); return; }
@@ -939,11 +1020,36 @@ namespace Wyrmbond.Mod.Systems
             m.Carried = food;
         }
 
+        /// <summary>
+        /// A clansman leaving the world: unloading with its chunk is fine (it comes back with it). Anything else that removes
+        /// it without a death (another mod, a despawn timer) turns it into an off-screen member, so the clan neither loses it
+        /// nor keeps a dead id, and the reason goes to the log.
+        /// </summary>
+        void OnEntityDespawn(Entity e, EntityDespawnData d)
+        {
+            int id = e.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
+            if (id == 0) return;
+            var reason = d?.Reason ?? EnumDespawnReason.Removed;
+            if (reason is EnumDespawnReason.Unload or EnumDespawnReason.Death) return;
+            var c = Get(id);
+            if (c == null || !c.Bodied.Remove(e.EntityId)) return;
+            if (!e.Alive)
+            {
+                // Expired by a timer the game still ran on it: a loss, not a member gone home.
+                c.Died++;
+                sapi.Logger.Warning("[wyrmbond] {0} of {1} was removed by the game ({2}) at {3:0} {4:0} {5:0}; counted as dead.", e.GetName(), c.Name, reason, e.Pos.X, e.Pos.Y, e.Pos.Z);
+                return;
+            }
+            c.OffScreen++;
+            sapi.Logger.Notification("[wyrmbond] {0} of {1} left the world ({2}) at {3:0} {4:0} {5:0}; kept as an off-screen member.", e.GetName(), c.Name, reason, e.Pos.X, e.Pos.Y, e.Pos.Z);
+        }
+
         // ======================= deaths =======================
         void OnEntityDeath(Entity dead, DamageSource src)
         {
             if (!Cfg.EnableOrkClans) return;
             CaptiveDied(dead);
+            OrderKill(dead, src?.GetCauseEntity());
             int deadClan = dead.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             if (deadClan != 0)
             {
@@ -951,6 +1057,9 @@ namespace Wyrmbond.Mod.Systems
                 if (c != null && c.Bodied.Remove(dead.EntityId))
                 {
                     c.Died++;
+                    var by = src?.GetCauseEntity();
+                    sapi.Logger.Notification("[wyrmbond] {0} of {1} died at {2:0} {3:0} {4:0}: {5} {6}{7}", dead.GetName(), c.Name, dead.Pos.X, dead.Pos.Y, dead.Pos.Z,
+                        src?.Source.ToString() ?? "unknown", src?.Type.ToString() ?? "", by != null ? " by " + by.Code + " #" + by.EntityId : "");
                     ClanRules.Fought(c, NowDays, S);
                 }
             }
@@ -969,6 +1078,7 @@ namespace Wyrmbond.Mod.Systems
             {
                 kc.Kills++;
                 ClanRules.Fought(kc, NowDays, S);
+                sapi.Logger.Notification("[wyrmbond] {0} of {1} killed {2} ({3} #{4}) at {5:0} {6:0} {7:0}", killer.GetName(), kc.Name, dead.GetName(), dead.Code, dead.EntityId, dead.Pos.X, dead.Pos.Y, dead.Pos.Z);
             }
         }
 
@@ -985,7 +1095,7 @@ namespace Wyrmbond.Mod.Systems
                 sb.AppendLine($"#{c.Id} {c.Name}: {c.Bodied.Count} bodied + {c.OffScreen} off-screen, food {c.Food:0}, bloodlust {c.Bloodlust:0}, born {c.Born}, died {c.Died}, kills {c.Kills}, " +
                     $"land r={ClanRules.TerritoryRadius(c, S):0} at {c.X:0} {c.Y:0} {c.Z:0}" +
                     (c.AtWarWith != 0 ? $", at war with #{c.AtWarWith}" : "") + (c.RaidTargetClan > 0 ? $", raiding #{c.RaidTargetClan}" : c.RaidTargetClan == -1 ? $", raiding Holy Order land at {c.RaidX:0} {c.RaidZ:0}" : "") +
-                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c));
+                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c) + DescribeStage3(c) + "\n  " + OrderRelations.Describe(c.Order) + (Rt(c).BattlePhase > 0 ? $", in battle (phase {Rt(c).BattlePhase})" : "") + (Rt(c).EnvoyId != 0 ? $", envoy out (phase {Rt(c).EnvoyPhase})" : ""));
             }
             return sb.ToString();
         }
