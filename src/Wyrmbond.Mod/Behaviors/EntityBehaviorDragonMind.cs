@@ -400,6 +400,7 @@ namespace Wyrmbond.Mod.Behaviors
             HuntGrudges();
             HuntForFood();
             TickNest();
+            Unstick();
             if (speechAccum > 5) { speechAccum = 0; GreetNearby(); }
             if (hoardAccum > D.HoardScanSeconds) { hoardAccum = 0; TickHoard(); }
             else if (hoardTargetId != 0) TickHoard();
@@ -488,11 +489,13 @@ namespace Wyrmbond.Mod.Behaviors
                 var lair = entity.WatchedAttributes.GetTreeAttribute("wyrmbondLair");
                 var home = Nest ?? (lair != null ? new Vec3d(lair.GetDouble("x"), lair.GetDouble("y"), lair.GetDouble("z")) : entity.Pos.XYZ);
                 var codes = Cfg.DragonPreyCodes;
-                prey = entity.World.GetNearestEntity(home, (float)D.HuntRange, (float)D.HuntRange, e =>
-                    e.Alive && e != entity && e is not EntityPlayer && Glob.MatchAny(codes, e.Code.ToString()) && LeavesNeighbourBe(e));
+                bool IsPrey(Entity e) => e.Alive && e != entity && e is not EntityPlayer && Glob.MatchAny(codes, e.Code.ToString()) && LeavesNeighbourBe(e);
+                // Around where it is first, then around home.
+                prey = entity.World.GetNearestEntity(entity.Pos.XYZ, (float)D.HuntRange, (float)D.HuntRange, IsPrey)
+                    ?? entity.World.GetNearestEntity(home, (float)D.HuntRange, (float)D.HuntRange, IsPrey);
                 if (prey == null)
                 {
-                    if (now - lastNoPreyLogMs > 600000) { lastNoPreyLogMs = now; sapi.Logger.Notification("[wyrmbond] {0} is hungry ({1:0}/{2:0}) but finds no prey within {3:0} blocks of {4:0} {5:0}", Name, Mind.Food, D.FoodPerEgg, D.HuntRange, home.X, home.Z); }
+                    if (now - lastNoPreyLogMs > 600000) { lastNoPreyLogMs = now; sapi.Logger.Notification("[wyrmbond] {0} is hungry ({1:0}/{2:0}) but finds no prey within {3:0} blocks of itself ({4:0} {5:0}) or home ({6:0} {7:0})", Name, Mind.Food, D.FoodPerEgg, D.HuntRange, entity.Pos.X, entity.Pos.Z, home.X, home.Z); }
                     return;
                 }
                 preyId = prey.EntityId;
@@ -501,6 +504,33 @@ namespace Wyrmbond.Mod.Behaviors
             TaskTargets.Alert(entity, prey);
             if (prey.Pos.DistanceTo(entity.Pos) > 6)
                 entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(prey.Pos.XYZ, 0.05f, 3, 6, vetoAttack: false, reason: "hunt", pathfind: false);
+        }
+
+        Vec3d stillAt; double stillSinceMs;
+
+        /// <summary>
+        /// A dragon that hasn't moved a block in 3 minutes with nothing to do (Fantasy Creatures' flyers can hang in the air
+        /// once their flight task ends) heads for home: its lair, its nest, or its mate.
+        /// </summary>
+        void Unstick()
+        {
+            if (Bonded || TaskTargets.InCombat(entity)) { stillAt = null; return; }
+            double now = entity.World.ElapsedMilliseconds;
+            var p = entity.Pos.XYZ;
+            if (stillAt == null || stillAt.SquareDistanceTo(p) > 1) { stillAt = p; stillSinceMs = now; return; }
+            if (now - stillSinceMs < 180000) return;
+            stillSinceMs = now;
+            var lair = entity.WatchedAttributes.GetTreeAttribute("wyrmbondLair");
+            Vec3d home = lair != null ? new Vec3d(lair.GetDouble("x"), lair.GetDouble("y"), lair.GetDouble("z")) : Nest;
+            if (home == null && Mind.MateId != 0) home = entity.World.GetEntityById(Mind.MateId)?.Pos.XYZ;
+            if (home == null)
+            {
+                // Nowhere to go: come down to the ground below.
+                int gy = entity.World.BlockAccessor.GetRainMapHeightAt((int)p.X, (int)p.Z);
+                home = new Vec3d(p.X, gy + 1, p.Z);
+            }
+            sapi.Logger.Notification("[wyrmbond] {0} had hung still at {1:0} {2:0} {3:0} for 3 minutes ({4}); heading for {5:0} {6:0} {7:0}", Name, p.X, p.Y, p.Z, entity.Code.Path, home.X, home.Y, home.Z);
+            entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(home, 0.04f, 4, 30, vetoAttack: false, reason: "unstick", pathfind: false);
         }
 
         void TickNest()

@@ -92,6 +92,8 @@ namespace Wyrmbond.Mod.Behaviors
             if (t != null && t.WatchedAttributes.GetInt(ClanKey) == ClanId) return false;
             // Working orks don't wander off.
             if (Job != ClanJob.None && TaskTargets.IsWander(task)) return false;
+            // Smiths, miners and haulers don't run off after distant foes; they fight what comes close.
+            if (Job is ClanJob.Forge or ClanJob.Mine or ClanJob.Haul && TaskTargets.IsAttack(task) && t != null && t.Pos.SquareDistanceTo(entity.Pos) > 12 * 12) return false;
             // Idle orks wander only inside their land.
             if (TaskTargets.IsWander(task))
             {
@@ -133,7 +135,10 @@ namespace Wyrmbond.Mod.Behaviors
 
             // Give up on a job that's taking far too long (blocked path, unreachable target).
             if (entity.World.ElapsedMilliseconds - JobStartMs > (Job == ClanJob.Forge ? 900000 : 120000)) { sys.JobFailed(this); Finish(); return; }
-            if (TaskTargets.InCombat(entity) && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort) return; // fight first, work later
+            // Fight first, work later, but only a fight that's right here: a seek task locked on something far off
+            // (before 0.5.11) kept smiths "in combat" and idle for the whole job.
+            var foe = TaskTargets.ActiveTarget(entity);
+            if (foe != null && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort && foe.Pos.SquareDistanceTo(entity.Pos) < 10 * 10) return;
 
             sys.Work(this, step, ref workAccum);
         }

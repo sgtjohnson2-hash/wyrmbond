@@ -308,6 +308,10 @@ namespace Wyrmbond.Mod.Systems
                 if (m.IsYoung) sb.Append($", young {(int)(m.Age * 100)}%");
                 sb.Append($", food {m.Mind.Food:0}/{D.FoodPerEgg:0}, eggs laid {m.Mind.EggsLaid}, hoard {m.HoardCount} stacks, remembers {m.Mind.Opinions.Count}");
                 if (m.Bonded) sb.Append(", bonded");
+                var e = m.entity;
+                var tm = e.GetBehavior<Vintagestory.GameContent.EntityBehaviorTaskAI>()?.TaskManager;
+                string tasks = tm == null ? "none" : string.Join(" ", tm.ActiveTasksBySlot.Where(t => t != null).Select(t => t.GetType().Name));
+                sb.Append($" | {e.Code.Path}, {e.State}, tracked {e.IsTracked}, on ground {e.OnGround}, tasks: {(tasks.Length == 0 ? "none" : tasks)}");
                 sb.AppendLine();
             }
             return sb.ToString();

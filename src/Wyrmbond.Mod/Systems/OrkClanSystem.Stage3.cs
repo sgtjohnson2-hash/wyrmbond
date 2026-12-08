@@ -118,9 +118,10 @@ namespace Wyrmbond.Mod.Systems
             }
         }
 
-        static string Label(ForgeTask t) => t.Kind switch
+        string Label(ForgeTask t) => t.Kind switch
         {
-            "gather" => "gather " + t.Glob?.Replace("game:", ""),
+            "gather" => $"gather {t.Glob?.Replace("game:", "")} ({(t.Worker != 0 && sapi.World.GetEntityById(t.Worker) is Entity w ? OrkPack.Of(w).Count(t.Glob) : 0)}/{t.Qty}, {t.Made} broken, " +
+                (t.Pos != null && sapi.World.GetEntityById(t.Worker) is Entity w2 ? $"target {sapi.World.BlockAccessor.GetBlock(t.Pos).Code.Path} {Math.Sqrt(t.Pos.DistanceSqTo(w2.Pos.X, w2.Pos.Y, w2.Pos.Z)):0} m away)" : "no target)"),
             "craft" => (t.Step as CraftStep)?.Recipe.Method + " " + (t.Step as CraftStep)?.Recipe.OutputKey.Replace("game:", ""),
             _ => t.Kind,
         };
@@ -290,10 +291,17 @@ namespace Wyrmbond.Mod.Systems
             m.Assign(ClanJob.Forge, targetId: -1);
         }
 
+        readonly Dictionary<string, double> failLogged = new();
+
         void Fail(ClanState clan, ForgeTask t, string why)
         {
             Rt(clan).ForgeNote = why;
-            sapi.Logger.Debug("[wyrmbond] {0} smith: {1}", clan.Name, why);
+            string key = clan.Id + why;
+            if (!failLogged.TryGetValue(key, out var at) || NowMs - at > 300000)
+            {
+                failLogged[key] = NowMs;
+                sapi.Logger.Notification("[wyrmbond] {0} forge: {1}", clan.Name, why);
+            }
         }
 
         /// <summary>Puts what an ork carries onto the stockpile; things the game can't pile stay in its pack for a smith to take.</summary>
@@ -496,7 +504,13 @@ namespace Wyrmbond.Mod.Systems
             if (t.TargetSince == 0 || t.TargetKey != pos.Key()) { t.TargetKey = pos.Key(); t.TargetSince = NowMs; }
             if (!Reach(m, Center(pos), 2.4, Cfg.WorkSpeed))
             {
-                if (NowMs - t.TargetSince > 40000) { Rt(Get(m.WorkClanId)).Failed.Add(pos.Key()); t.TargetSince = 0; return false; }
+                if (NowMs - t.TargetSince > 40000)
+                {
+                    var wc = Get(m.WorkClanId);
+                    Rt(wc).Failed.Add(pos.Key()); t.TargetSince = 0;
+                    Fail(wc, t, $"couldn't reach {b.Code.Path} at {pos.X} {pos.Y} {pos.Z} in 40 s (stood {Math.Sqrt(pos.DistanceSqTo(m.entity.Pos.X, m.entity.Pos.Y, m.entity.Pos.Z)):0} m off)");
+                    return false;
+                }
                 return null;
             }
             var (tool, speed, tier) = BestTool(m.entity, b);
