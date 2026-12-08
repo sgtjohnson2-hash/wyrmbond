@@ -143,16 +143,32 @@ namespace Wyrmbond.Mod.Systems
                     if (e != null && e.Alive) anchors.Add(e);
                 }
             int tracked = anchors.Count;
-            // Every dragon with a mind that is somebody (a lair, a mate, a nest, young): it lives on with nobody near.
+            // Bill 12-08: every NPC of ours loads and holds the chunks around it while it is active.
+            // Dragons: every one with a mind or a bond is held where it is. Those that are somebody (a lair, a mate,
+            // young, a bond) are also remembered, so their column is loaded again if it drops.
             foreach (var e in sapi.World.LoadedEntities.Values)
             {
-                if (!e.Alive || !e.WatchedAttributes.HasAttribute("wyrmbondMind")) continue;
-                var mind = e.WatchedAttributes.GetTreeAttribute("wyrmbondMind");
-                bool somebody = e.WatchedAttributes.HasAttribute("wyrmbondLair") || e.WatchedAttributes.HasAttribute("wyrmbondYoung")
-                    || (mind != null && mind.GetLong("mate") != 0);
-                if (!somebody) continue;
+                if (!e.Alive) continue;
+                bool tamed = e.WatchedAttributes.GetBool("wyrmbondTamed");
+                if (!tamed && !e.WatchedAttributes.HasAttribute("wyrmbondMind")) continue;
                 anchors.Add(e);
-                wanted.Add(e.EntityId);
+                var mind = e.WatchedAttributes.GetTreeAttribute("wyrmbondMind");
+                bool somebody = tamed || e.WatchedAttributes.HasAttribute("wyrmbondLair") || e.WatchedAttributes.HasAttribute("wyrmbondYoung")
+                    || (mind != null && mind.GetLong("mate") != 0);
+                if (somebody) wanted.Add(e.EntityId);
+            }
+            // Warbands: every ork and goblin the director follows holds its chunks while it is loaded; members of a
+            // band that has formed are remembered like clansmen.
+            if (mod.Warbands != null)
+            {
+                foreach (var id in mod.Warbands.Tracked)
+                {
+                    var e = sapi.World.GetEntityById(id);
+                    if (e != null && e.Alive) anchors.Add(e);
+                }
+                foreach (var band in mod.Warbands.Bands)
+                    if (band.Members.Count > 1)
+                        foreach (var f in band.Members) wanted.Add(f.Id);
             }
             anchors = anchors.GroupBy(a => a.EntityId).Select(g => g.First()).ToList();
 
@@ -172,19 +188,21 @@ namespace Wyrmbond.Mod.Systems
                 awake = next;
             }
 
-            foreach (var a in anchors) lastSeen[a.EntityId] = new[] { a.Pos.X, a.Pos.Y, a.Pos.Z };
+            foreach (var a in anchors) if (wanted.Contains(a.EntityId)) lastSeen[a.EntityId] = new[] { a.Pos.X, a.Pos.Y, a.Pos.Z };
             foreach (var id in lastSeen.Keys.ToList()) if (!wanted.Contains(id)) lastSeen.Remove(id);
 
             // Chunks: every 2 s, wider rings around camps and lairs, the configured radius around each member where it
             // is now, or where it was last seen if its column unloaded (loading it brings the member back).
-            if (c.KeepLoadedRadius > 0 && now - lastLoad >= 2)
+            // Every 2 s on an idle server, slower under load (shared governor); no cap on how many.
+            if (c.KeepLoadedRadius > 0 && now - lastLoad >= 2 / Math.Max(0.1, factor))
             {
                 lastLoad = now;
                 foreach (var (at, radius) in points) KeepLoaded(at, Math.Max(radius, c.KeepLoadedRadius));
+                foreach (var a in anchors) KeepLoaded(a.Pos.XYZ, c.KeepLoadedRadius);
                 foreach (var kv in lastSeen) KeepLoaded(new Vec3d(kv.Value[0], kv.Value[1], kv.Value[2]), c.KeepLoadedRadius);
             }
             if (now - lastRelease >= 30) { lastRelease = now; Release(now); }
-            Status = $"on: {anchors.Count(a => wanted.Contains(a.EntityId))} of {wanted.Count} clansmen and lair dragons loaded, {awake.Count} creatures awake, {forced.Count} chunk columns held";
+            Status = $"on: {anchors.Count(a => wanted.Contains(a.EntityId))} of {wanted.Count} clansmen, band members and dragons loaded, {anchors.Count} NPCs holding chunks, {awake.Count} creatures awake, {forced.Count} chunk columns held";
             Gov?.Spent(sw.Elapsed.TotalMilliseconds);
         }
 
