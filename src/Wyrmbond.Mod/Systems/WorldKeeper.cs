@@ -43,6 +43,8 @@ namespace Wyrmbond.Mod.Systems
         {
             sapi = api;
             this.cfg = cfg;
+            // Live view of the columns we hold, keyed (cx << 32) | (uint)cz, so other mods don't unload them under us.
+            api.ObjectCache["wyrmbond.heldColumns"] = forced.Keys;
             if (cfg().KeepWorldAlive) Install();
             var data = api.WorldManager.SaveGame.GetData(SaveKey);
             if (data != null && cfg().KeepLoadedRadius > 0)
@@ -215,18 +217,70 @@ namespace Wyrmbond.Mod.Systems
         void KeepLoaded(Vec3d at, int r)
         {
             int cs = GlobalConstants.ChunkSize, cx = (int)Math.Floor(at.X / cs), cz = (int)Math.Floor(at.Z / cs);
-            double now = Now;
             for (int dx = -r; dx <= r; dx++)
                 for (int dz = -r; dz <= r; dz++)
-                {
-                    long key = ((long)(cx + dx) << 32) | (uint)(cz + dz);
-                    bool had = forced.ContainsKey(key);
-                    forced[key] = now;
-                    if (!had) sapi.WorldManager.LoadChunkColumnPriority(cx + dx, cz + dz, new ChunkLoadOptions { KeepLoaded = true });
-                }
+                    Hold(cx + dx, cz + dz);
         }
 
-        /// <summary>Lets go of columns we haven't needed for 5 real minutes, unless a player is near them.</summary>
+        /// <summary>
+        /// A load request has no effect on a column that is already loaded, so its KeepLoaded never took and the game
+        /// unloaded "held" columns with our NPCs in them (found by the Holy Order in bench0883, holyorder 0.8.85). An
+        /// already-loaded column gets the server chunk's own keep-loaded flag set directly; one that has gone is asked for again.
+        /// </summary>
+        void Hold(int cx, int cz)
+        {
+            long key = ((long)cx << 32) | (uint)cz;
+            bool had = forced.ContainsKey(key);
+            forced[key] = Now;
+            bool loaded = sapi.WorldManager.GetMapChunk(cx, cz) != null;
+            if (!loaded) sapi.WorldManager.LoadChunkColumnPriority(cx, cz, new ChunkLoadOptions { KeepLoaded = true });
+            else if (!had) MarkKeepLoaded(cx, cz, true);
+        }
+
+        static readonly Dictionary<Type, MemberInfo> keepLoadedMember = new();
+        bool keepLoadedReported;
+
+        /// <summary>
+        /// Sets the server chunk's keep-loaded flag (what ChunkLoadOptions.KeepLoaded sets on a fresh load). The server
+        /// chunk type isn't in the API, so the first bool field or property with "KeepLoaded" in its name is used; logged once.
+        /// </summary>
+        void MarkKeepLoaded(int cx, int cz, bool keep)
+        {
+            int cs = GlobalConstants.ChunkSize, height = sapi.WorldManager.MapSizeY / cs;
+            for (int cy = 0; cy < height; cy++)
+            {
+                var c = sapi.WorldManager.GetChunk(cx, cy, cz);
+                if (c == null) continue;
+                var t = c.GetType();
+                if (!keepLoadedMember.TryGetValue(t, out var m))
+                {
+                    const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    m = (MemberInfo)t.GetFields(all).FirstOrDefault(f => f.FieldType == typeof(bool) && f.Name.IndexOf("keeploaded", StringComparison.OrdinalIgnoreCase) >= 0)
+                        ?? t.GetProperties(all).FirstOrDefault(p => p.PropertyType == typeof(bool) && p.CanWrite && p.Name.IndexOf("keeploaded", StringComparison.OrdinalIgnoreCase) >= 0);
+                    keepLoadedMember[t] = m;
+                    if (!keepLoadedReported)
+                    {
+                        keepLoadedReported = true;
+                        sapi.Logger.Notification("[wyrmbond] keep-loaded flag on {0}: {1}", t.FullName, m?.Name ?? "NONE FOUND (held columns may unload; they are asked for again)");
+                    }
+                }
+                try
+                {
+                    if (m is FieldInfo fi) fi.SetValue(c, keep);
+                    else if (m is PropertyInfo pi) pi.SetValue(c, keep);
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>Columns another mod holds (Holy Order publishes "holyorder.heldColumns"): never unload those.</summary>
+        bool HeldByOthers(long key)
+        {
+            foreach (var name in new[] { "holyorder.heldColumns" })
+                if (sapi.ObjectCache.TryGetValue(name, out var o) && o is ICollection<long> set && set.Contains(key)) return true;
+            return false;
+        }
+
         void Release(double now)
         {
             int cs = GlobalConstants.ChunkSize;
@@ -234,14 +288,15 @@ namespace Wyrmbond.Mod.Systems
             foreach (var (key, t) in forced.ToList())
             {
                 if (now - t < cfg().KeepLoadedIdleSeconds) continue;
-                int cx = (int)(key >> 32), cz = (int)(uint)key;
-                if (players.Any(p => Math.Abs(p.Item1 - cx) <= 12 && Math.Abs(p.Item2 - cz) <= 12)) continue;
                 forced.Remove(key);
+                if (HeldByOthers(key)) continue;
+                int cx = (int)(key >> 32), cz = (int)(uint)key;
+                MarkKeepLoaded(cx, cz, false);
+                if (players.Any(p => Math.Abs(p.Item1 - cx) <= 12 && Math.Abs(p.Item2 - cz) <= 12)) continue;
                 sapi.WorldManager.UnloadChunkColumn(cx, cz);
             }
         }
 
-        /// <summary>Force-loads the columns around a spot and calls back once they're in (for /wyrmbond testsite from the console).</summary>
         public void LoadThen(Vec3d at, int r, Action then)
         {
             int cs = GlobalConstants.ChunkSize, cx = (int)Math.Floor(at.X / cs), cz = (int)Math.Floor(at.Z / cs);
