@@ -153,6 +153,13 @@ If two or more attackers from one side hit a dragon within a minute (one ork cla
 ### Living Wild herds (0.5.18, optional)
 If the Living Wild mod is installed, a hungry dragon that sees no prey near itself or its home asks it where the nearest herd lives (up to 4 times its hunt range from home, `HerdRangeFactor`), flies there and hunts the real animals it finds. Ork hunters ask it for a herd grazing within the clan's leash when none is in their land. Without Living Wild nothing changes.
 
+### Orks and the Holy Order (0.5.19)
+Each clan keeps its own view of the Order: a standing from -100 to 100 (it starts at -20 when they first meet), the blood the Order owes it, trades, refusals and battles. `/wyrmbond clans` shows it.
+- **Contact:** the first time one of its orks comes within 24 blocks of an Order man.
+- **Envoys and trade:** a clan at peace that has 8 or more of some non-food good sends one ork with up to 4 of it to wait just outside Order land for 3 minutes. If the Order accepts, the envoy drops its goods and picks up whatever the Order laid on the ground nearby, then carries it home. A refusal sends it home with its goods. An envoy the Order attacks or kills puts blood on the account.
+- **Feuds:** each ork the Order kills adds blood and lowers standing. At standing -50, 3 blood owed, or a declared war, the clan feuds: its orks attack Order men on sight, it raids more, and it calls battles. Each Order man it kills pays back one blood. A feud ends once nothing is owed and standing is back above -35. Grudges fade a little each day. Outside a feud, orks only attack Order men who walk onto clan land, or during a raid.
+- **Battles:** a feuding clan with 10 or more grown males loaded musters all of them at a field 30 blocks outside the Order's border. It advances as a wedge, fights with the game's own AI, and routs after losing half. It wins if the Order loses more.
+
 ### Dragons and the Murmur blight (0.5.15)
 - Dragons hate the blight. Every 20 seconds a dragon looks around its lair or nest (48 blocks) and around itself for Murmur blocks, flies over and breathes fire on them. That calls Murmur's own ignite, so the burn wave runs through connected rot and hurts a heart the same way a player's torch does, and a real fire block is placed above.
 - A healthy dragon sets a blighted dragon within 12 blocks on fire.
@@ -186,6 +193,14 @@ Watched attributes on dragons:
 - `wyrmbondYoung` (tree: born, growDays, mother, father, imprint), present while it is a hatchling
 - `wyrmbondVendetta` (tree: group `order` / `clan:N` / `players`, x, y, z of the home it is going for, phase `follow` / `travel` / `raze`), present during a vendetta
 - Blighted dragons carry Murmur's own `murmur:blighted` (bool)
+
+Ork clans and the Order (0.5.19), in `sapi.ObjectCache`:
+- `wyrmbond.clans`: `List<object[]>` {int id, string name, double x, double z, double radius, int population, double standingToOrder, bool feud, int bloodOwed, bool met}
+- `wyrmbond.envoys`: `List<object[]>` {int clanId, long envoyEntityId, double x, double z, int phase (1 fetching goods, 2 walking, 3 waiting for an answer, 4 trading, 5 going home), string goodsCode, int qty}
+- `wyrmbond.musters`: `List<double[]>` {x, z, clanId, warriors, phase (1 mustering, 2 advancing, 3 engaged), targetX, targetZ}
+- `wyrmbond.answerEnvoy`: `Action<long envoyEntityId, string answer>`, where answer is "accept", "refuse" or "attack". It counts during phases 2 and 3. On accept, lay your goods on the ground within 5 blocks of the envoy first.
+- `wyrmbond.orderDeclares`: `Action<int clanId, string stance>`, where stance is "truce" or "war"
+- `wyrmbond.orderStanding`: `Func<int clanId, double>`
 
 `sapi.ObjectCache["wyrmbond.lairs"]` is a `List<double[]>` of {x, y, z, dragonEntityId}, one per lair, loaded or not (0.5.17).
 

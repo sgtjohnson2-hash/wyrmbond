@@ -158,6 +158,8 @@ namespace Wyrmbond.Core
         /// <summary>Captive keys: player uid, or "e:"+entity id.</summary>
         public List<string> Captives = new List<string>();
         public int Captured, Escaped;
+        // ---- Dealings with the Holy Order (0.5.19) ----
+        public OrderTies Order = new OrderTies();
 
         public int Population => Bodied.Count + OffScreen;
     }

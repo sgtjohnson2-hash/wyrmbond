@@ -8,7 +8,7 @@ using Wyrmbond.Mod.Systems;
 
 namespace Wyrmbond.Mod.Behaviors
 {
-    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul, Forge }
+    public enum ClanJob { None, Chop, Build, Hunt, Butcher, Forage, Return, Raid, Guard, Home, Mine, Escort, Haul, Forge, Parley }
 
     /// <summary>
     /// Server-side, on Fantasy Creatures orks. Dormant until the ork belongs to a clan. Carries out one job at a time,
@@ -90,6 +90,15 @@ namespace Wyrmbond.Mod.Behaviors
             // Never fight clan kin, unless a split made them enemies (different clan id).
             var t = TaskTargets.Of(task);
             if (t != null && t.WatchedAttributes.GetInt(ClanKey) == ClanId) return false;
+            // Holy Order men: only when the clan is at odds with the Order, on a raid or battle, or they trespass (0.5.19).
+            // An envoy never starts a fight.
+            if (t != null && TaskTargets.IsTargeting(task) && t.Code?.Domain == "holyorder" && t is not EntityPlayer)
+            {
+                if (Job == ClanJob.Parley) return false;
+                var sys = WyrmbondSystem.Instance?.Clans;
+                var clan = sys?.Get(ClanId);
+                if (clan != null && !sys.IsEnemyOf(clan, t, raiding: Job == ClanJob.Raid)) return false;
+            }
             // Working orks don't wander off.
             if (Job != ClanJob.None && TaskTargets.IsWander(task)) return false;
             // Smiths, miners and haulers don't run off after distant foes; they fight what comes close.
@@ -134,11 +143,12 @@ namespace Wyrmbond.Mod.Behaviors
             if (sys == null || WyrmbondSystem.Config?.EnableOrkClans != true) { Finish(); return; }
 
             // Give up on a job that's taking far too long (blocked path, unreachable target).
-            if (entity.World.ElapsedMilliseconds - JobStartMs > (Job == ClanJob.Forge ? 900000 : 120000)) { sys.JobFailed(this); Finish(); return; }
+            // Raids, battles and envoys run on the clan's own clock (ManageRaid / the Order dealings), not this one.
+            if (entity.World.ElapsedMilliseconds - JobStartMs > (Job switch { ClanJob.Forge => 900000, ClanJob.Raid or ClanJob.Parley => 1800000, _ => 120000 })) { sys.JobFailed(this); Finish(); return; }
             // Fight first, work later, but only a fight that's right here: a seek task locked on something far off
             // (before 0.5.11) kept smiths "in combat" and idle for the whole job.
             var foe = TaskTargets.ActiveTarget(entity);
-            if (foe != null && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort && foe.Pos.SquareDistanceTo(entity.Pos) < 10 * 10) return;
+            if (foe != null && Job != ClanJob.Raid && Job != ClanJob.Hunt && Job != ClanJob.Escort && Job != ClanJob.Parley && foe.Pos.SquareDistanceTo(entity.Pos) < 10 * 10) return;
 
             sys.Work(this, step, ref workAccum);
         }

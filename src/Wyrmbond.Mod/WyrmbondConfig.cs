@@ -70,6 +70,8 @@ namespace Wyrmbond.Mod
         // ---- Ork clans (one switch; turn off when another orc faction mod takes over) ----
         public bool EnableOrkClans = true;
         public ClanSettings Clans = new();
+        /// <summary>How ork clans deal with the Holy Order: contact, envoys and trade, feuds, pitched battles (0.5.19).</summary>
+        public OrderRelationSettings OrderRelations = new();
         /// <summary>Ork entity types that can found and join clans (Fantasy Creatures orks).</summary>
         public List<string> ClanOrkCodes = new() { "fantasycreatures:ork-*", "fantasycreatures:orc-*" };
         /// <summary>Animals clan hunters go after.</summary>

@@ -63,6 +63,7 @@ namespace Wyrmbond.Mod.Systems
             sapi.Event.OnEntityDeath += OnEntityDeath;
             sapi.Event.OnEntityDespawn += OnEntityDespawn;
             sapi.Event.RegisterGameTickListener(Tick, (int)(cfg().ClanTickSeconds * 1000), 900);
+            InitOrderHooks();
         }
 
         void Load()
@@ -209,6 +210,7 @@ namespace Wyrmbond.Mod.Systems
 
             DefendLand(clan, rt, members);
             ManageRaid(clan, members);
+            OrderTick(clan, rt, members);
             ScanStep(clan, rt);
             Stage2Tick(clan, rt, members);
             Stage3Tick(clan, rt, members);
@@ -218,7 +220,7 @@ namespace Wyrmbond.Mod.Systems
             foreach (var e in members)
             {
                 var cm = e.GetBehavior<EntityBehaviorClansman>();
-                if (cm == null || cm.Job is ClanJob.Raid or ClanJob.Escort or ClanJob.Home) continue;
+                if (cm == null || cm.Job is ClanJob.Raid or ClanJob.Escort or ClanJob.Home or ClanJob.Parley) continue;
                 double dx = e.Pos.X - clan.X, dz = e.Pos.Z - clan.Z;
                 if (dx * dx + dz * dz > leash * leash) cm.Assign(ClanJob.Home);
             }
@@ -385,6 +387,7 @@ namespace Wyrmbond.Mod.Systems
 
             SlaveDay(clan, days);
             ClanRules.Bloodlust(clan, days, S);
+            if (OrderDay(clan, days)) return;
             var intent = ClanRules.DecideWar(clan, Clans, S, out var target);
             if (intent != ClanIntent.Settle && clan.RaidTargetClan == 0)
             {
@@ -454,7 +457,7 @@ namespace Wyrmbond.Mod.Systems
 
         void ManageRaid(ClanState clan, List<Entity> members)
         {
-            if (clan.RaidTargetClan == 0) return;
+            if (clan.RaidTargetClan == 0 || clan.RaidTargetClan == -2) return; // -2: a pitched battle, run by ManageBattle
             var party = members.Where(e => e.GetBehavior<EntityBehaviorClansman>()?.Job == ClanJob.Raid).ToList();
             var target = clan.RaidTargetClan > 0 ? Get(clan.RaidTargetClan) : null;
             bool targetGone = clan.RaidTargetClan > 0 && (target == null || target.Population == 0);
@@ -586,7 +589,8 @@ namespace Wyrmbond.Mod.Systems
             }
             int other = e.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             if (other != 0) return other != clan.Id && (other == clan.AtWarWith || clan.Bloodlust >= 60);
-            return Glob.MatchAny(Cfg.ClanEnemyCodes, e.Code.ToString());
+            if (!Glob.MatchAny(Cfg.ClanEnemyCodes, e.Code.ToString())) return false;
+            return raiding || !IsOrderMan(e) || OrderManIsFoe(clan, e);
         }
 
         // ======================= scanning =======================
@@ -844,6 +848,10 @@ namespace Wyrmbond.Mod.Systems
                     WorkForge(m, clan, dt);
                     return;
 
+                case ClanJob.Parley:
+                    WorkParley(m, clan, dt);
+                    return;
+
                 case ClanJob.Home:
                     if (Reach(m, camp, 6, speed)) m.Finish();
                     return;
@@ -957,6 +965,7 @@ namespace Wyrmbond.Mod.Systems
 
                 case ClanJob.Raid:
                 {
+                    if (m.TargetEntityId == -2) { WorkBattle(m, clan); return; }
                     if (m.TargetEntityId == -1)
                     {
                         if (clan.RaidTargetClan != -1) { m.Assign(ClanJob.Home); return; }
@@ -1037,6 +1046,7 @@ namespace Wyrmbond.Mod.Systems
         {
             if (!Cfg.EnableOrkClans) return;
             CaptiveDied(dead);
+            OrderKill(dead, src?.GetCauseEntity());
             int deadClan = dead.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             if (deadClan != 0)
             {
@@ -1082,7 +1092,7 @@ namespace Wyrmbond.Mod.Systems
                 sb.AppendLine($"#{c.Id} {c.Name}: {c.Bodied.Count} bodied + {c.OffScreen} off-screen, food {c.Food:0}, bloodlust {c.Bloodlust:0}, born {c.Born}, died {c.Died}, kills {c.Kills}, " +
                     $"land r={ClanRules.TerritoryRadius(c, S):0} at {c.X:0} {c.Y:0} {c.Z:0}" +
                     (c.AtWarWith != 0 ? $", at war with #{c.AtWarWith}" : "") + (c.RaidTargetClan > 0 ? $", raiding #{c.RaidTargetClan}" : c.RaidTargetClan == -1 ? $", raiding Holy Order land at {c.RaidX:0} {c.RaidZ:0}" : "") +
-                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c) + DescribeStage3(c));
+                    (c.ParentClan != 0 ? $", split from #{c.ParentClan}" : "") + DescribeStage2(c) + DescribeStage3(c) + "\n  " + OrderRelations.Describe(c.Order) + (Rt(c).BattlePhase > 0 ? $", in battle (phase {Rt(c).BattlePhase})" : "") + (Rt(c).EnvoyId != 0 ? $", envoy out (phase {Rt(c).EnvoyPhase})" : ""));
             }
             return sb.ToString();
         }
