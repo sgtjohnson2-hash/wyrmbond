@@ -503,6 +503,9 @@ namespace Wyrmbond.Mod.Behaviors
         /// A hungry dragon hunts: it picks the nearest game animal around its lair or nest, flies at it and lets its own
         /// attack AI do the killing. Food comes only from what it kills (see DragonSystem). Neighbour clans are left alone.
         /// </summary>
+        Vec3d herdTarget;
+        double herdUntilMs;
+
         void HuntForFood()
         {
             if (Bonded || (IsYoung && Age < D.FightAtAge) || Mind.Food >= D.FoodPerEgg || TaskTargets.InCombat(entity)) return;
@@ -511,6 +514,16 @@ namespace Wyrmbond.Mod.Behaviors
             if (prey == null || !prey.Alive)
             {
                 preyId = 0;
+                // Flying to a herd Living Wild told it about: search again on arrival.
+                if (herdTarget != null && now < herdUntilMs)
+                {
+                    if (entity.Pos.XYZ.HorizontalSquareDistanceTo(herdTarget) > 40 * 40)
+                    {
+                        entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(herdTarget.AddCopy(0, 12, 0), 0.05f, 8, 6, vetoAttack: false, reason: "hunt", pathfind: false);
+                        return;
+                    }
+                    herdTarget = null; lastPreySearchMs = 0;
+                }
                 if (now - lastPreySearchMs < D.HuntSearchSeconds * 1000) return;
                 lastPreySearchMs = now;
                 var lair = entity.WatchedAttributes.GetTreeAttribute("wyrmbondLair");
@@ -520,6 +533,17 @@ namespace Wyrmbond.Mod.Behaviors
                 // Around where it is first, then around home.
                 prey = entity.World.GetNearestEntity(entity.Pos.XYZ, (float)D.HuntRange, (float)D.HuntRange, IsPrey)
                     ?? entity.World.GetNearestEntity(home, (float)D.HuntRange, (float)D.HuntRange, IsPrey);
+                if (prey == null && herdTarget == null)
+                {
+                    // Living Wild (soft dependency) knows where herds live, well beyond what the dragon can see.
+                    var herd = Systems.LivingWild.NearestHerd(sapi, home.X, home.Z, D.HuntRange * D.HerdRangeFactor, codes);
+                    if (herd != null)
+                    {
+                        herdTarget = herd.Value.pos; herdUntilMs = now + 240000;
+                        sapi.Logger.Notification("[wyrmbond] {0} is hungry and flies to a herd of {1} at {2:0} {3:0}", Name, herd.Value.count, herdTarget.X, herdTarget.Z);
+                        return;
+                    }
+                }
                 if (prey == null)
                 {
                     if (now - lastNoPreyLogMs > 600000) { lastNoPreyLogMs = now; sapi.Logger.Notification("[wyrmbond] {0} is hungry ({1:0}/{2:0}) but finds no prey within {3:0} blocks of itself ({4:0} {5:0}) or home ({6:0} {7:0})", Name, Mind.Food, D.FoodPerEgg, D.HuntRange, entity.Pos.X, entity.Pos.Z, home.X, home.Z); }

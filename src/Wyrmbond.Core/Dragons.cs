@@ -44,6 +44,8 @@ namespace Wyrmbond.Core
         public double HuntRange = 96;
         /// <summary>Seconds between looks for prey when none is in range.</summary>
         public double HuntSearchSeconds = 60;
+        /// <summary>With Living Wild installed, a hungry dragon looks for herds this many times HuntRange from home.</summary>
+        public double HerdRangeFactor = 4;
 
         // ---- Memory of people ----
         /// <summary>Opinion lost per point of damage someone deals it (dragons have ~100 HP in Fantasy Creatures).</summary>

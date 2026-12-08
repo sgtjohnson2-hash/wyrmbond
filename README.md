@@ -150,6 +150,9 @@ Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copi
 ### Vendettas (0.5.15)
 If two or more attackers from one side hit a dragon within a minute (one ork clan, the Holy Order, or players) and it survives, it does not forget. Once the fight has been quiet for 20 seconds it follows the nearest attacker for up to 3 minutes, then flies to where that side lives: the clan's camp, the nearest Order land, or the players' nearest land claim (else a bed they set as spawn). There it razes for up to 10 minutes: wood and other burnable blocks get real fire that burns and spreads the vanilla way, other built blocks are broken. It is bounded: one act every 4 seconds (slower under load), at most 60 acts, and it breaks off below 30% health. A vendetta overrides the sparing rules for that side only. Every block it burns or breaks is written to the server audit log.
 
+### Living Wild herds (0.5.18, optional)
+If the Living Wild mod is installed, a hungry dragon that sees no prey near itself or its home asks it where the nearest herd lives (up to 4 times its hunt range from home, `HerdRangeFactor`), flies there and hunts the real animals it finds. Ork hunters ask it for a herd grazing within the clan's leash when none is in their land. Without Living Wild nothing changes.
+
 ### Dragons and the Murmur blight (0.5.15)
 - Dragons hate the blight. Every 20 seconds a dragon looks around its lair or nest (48 blocks) and around itself for Murmur blocks, flies over and breathes fire on them. That calls Murmur's own ignite, so the burn wave runs through connected rot and hurts a heart the same way a player's torch does, and a real fire block is placed above.
 - A healthy dragon sets a blighted dragon within 12 blocks on fire.

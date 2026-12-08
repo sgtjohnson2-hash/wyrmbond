@@ -688,6 +688,19 @@ namespace Wyrmbond.Mod.Systems
                 double r = ClanRules.TerritoryRadius(clan, S) + 24;
                 rt.Animals = sapi.World.GetEntitiesAround(new Vec3d(clan.X, clan.Y, clan.Z), (float)r, 30,
                     a => a.Alive && Glob.MatchAny(Cfg.HuntableCodes, a.Code.ToString())).Select(a => a.EntityId).ToList();
+                if (rt.Animals.Count == 0)
+                {
+                    // Living Wild (soft dependency) knows where herds live: hunt one that grazes within the clan's leash.
+                    double leash = ClanRules.TerritoryRadius(clan, S) + S.LeashBeyondLand;
+                    var herd = LivingWild.NearestHerd(sapi, clan.X, clan.Z, leash, Cfg.HuntableCodes);
+                    if (herd != null)
+                    {
+                        var camp = new Vec3d(clan.X, clan.Y, clan.Z);
+                        rt.Animals = sapi.World.GetEntitiesAround(herd.Value.pos, 16, 30,
+                            a => a.Alive && Glob.MatchAny(Cfg.HuntableCodes, a.Code.ToString()) && a.Pos.SquareDistanceTo(camp) < leash * leash)
+                            .Select(a => a.EntityId).ToList();
+                    }
+                }
             }
             Entity best = null; double bd = double.MaxValue;
             foreach (var id in rt.Animals)
