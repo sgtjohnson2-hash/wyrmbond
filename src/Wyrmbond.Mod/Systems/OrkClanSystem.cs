@@ -78,6 +78,7 @@ namespace Wyrmbond.Mod.Systems
                 sapi.Logger.Error("[wyrmbond] Could not read ork clans, starting fresh: {0}", e.Message);
                 Clans = new();
             }
+            PublishOrderState();
         }
 
         void Save() => sapi.WorldManager.SaveGame.StoreData(SaveKey, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Clans)));

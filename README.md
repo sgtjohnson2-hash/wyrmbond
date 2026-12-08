@@ -195,12 +195,13 @@ Watched attributes on dragons:
 - Blighted dragons carry Murmur's own `murmur:blighted` (bool)
 
 Ork clans and the Order (0.5.19), in `sapi.ObjectCache`:
-- `wyrmbond.clans`: `List<object[]>` {int id, string name, double x, double z, double radius, int population, double standingToOrder, bool feud, int bloodOwed, bool met}
+- `wyrmbond.clans`: `List<object[]>` {int id, string name, double x, double z, double radius, int population, double standingToOrder, bool feud, int bloodOwed, bool met, double y}, for every clan, loaded or not, refreshed every 5 s while any clan is loaded
 - `wyrmbond.envoys`: `List<object[]>` {int clanId, long envoyEntityId, double x, double z, int phase (1 fetching goods, 2 walking, 3 waiting for an answer, 4 trading, 5 going home), string goodsCode, int qty}
 - `wyrmbond.musters`: `List<double[]>` {x, z, clanId, warriors, phase (1 mustering, 2 advancing, 3 engaged), targetX, targetZ}
 - `wyrmbond.answerEnvoy`: `Action<long envoyEntityId, string answer>`, where answer is "accept", "refuse" or "attack". It counts during phases 2 and 3. On accept, lay your goods on the ground within 5 blocks of the envoy first.
 - `wyrmbond.orderDeclares`: `Action<int clanId, string stance>`, where stance is "truce" or "war"
 - `wyrmbond.orderStanding`: `Func<int clanId, double>`
+- `wyrmbond.job`: `Func<long entityId, string>`, a short label for what a loaded clansman or captive is doing ("Miner", "Raiding the Order", "Envoy to the Order"), or null
 
 `sapi.ObjectCache["wyrmbond.lairs"]` is a `List<double[]>` of {x, y, z, dragonEntityId}, one per lair, loaded or not (0.5.17).
 

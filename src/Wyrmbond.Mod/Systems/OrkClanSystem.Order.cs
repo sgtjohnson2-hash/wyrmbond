@@ -56,6 +56,7 @@ namespace Wyrmbond.Mod.Systems
         {
             sapi.ObjectCache["wyrmbond.answerEnvoy"] = (Action<long, string>)AnswerEnvoy;
             sapi.ObjectCache["wyrmbond.orderDeclares"] = (Action<int, string>)OrderDeclares;
+            sapi.ObjectCache["wyrmbond.job"] = (System.Func<long, string>)JobLabel;
             sapi.ObjectCache["wyrmbond.orderStanding"] = (System.Func<int, double>)(id => Get(id)?.Order.Standing ?? double.NaN);
         }
 
@@ -371,6 +372,34 @@ namespace Wyrmbond.Mod.Systems
             return dx * dx + dz * dz <= r * r;
         }
 
+        /// <summary>A short label for what a clansman is doing (for overlays). null if the entity isn't a loaded clansman.</summary>
+        string JobLabel(long entityId)
+        {
+            var e = sapi.World.GetEntityById(entityId);
+            var m = e?.GetBehavior<EntityBehaviorClansman>();
+            if (m == null) return null;
+            if (m.ClanId == 0 && m.SlaveOf == 0) return null;
+            string label = m.Job switch
+            {
+                ClanJob.Chop => "Woodcutter",
+                ClanJob.Build => "Builder",
+                ClanJob.Hunt => "Hunting",
+                ClanJob.Butcher => "Butchering",
+                ClanJob.Forage => "Foraging",
+                ClanJob.Return => "Carrying home",
+                ClanJob.Raid => m.TargetEntityId == -2 ? "Battle with the Order" : m.TargetEntityId == -1 ? "Raiding the Order" : "Raiding a clan",
+                ClanJob.Guard => "Guarding",
+                ClanJob.Home => "Going home",
+                ClanJob.Mine => "Miner",
+                ClanJob.Escort => "Leading a captive",
+                ClanJob.Haul => "Hauling",
+                ClanJob.Forge => "Smith",
+                ClanJob.Parley => "Envoy to the Order",
+                _ => m.IsYoung(NowDays, S.GrowUpDays) ? "Child" : "Idle",
+            };
+            return m.ClanId == 0 ? "Captive, " + label.ToLowerInvariant() : label;
+        }
+
         void PublishOrderState()
         {
             var clans = new List<object[]>();
@@ -379,7 +408,7 @@ namespace Wyrmbond.Mod.Systems
             foreach (var c in Clans)
             {
                 var t = c.Order;
-                clans.Add(new object[] { c.Id, c.Name, c.X, c.Z, ClanRules.TerritoryRadius(c, S), c.Population, t.Standing, t.Feud, t.BloodDebt, t.Met });
+                clans.Add(new object[] { c.Id, c.Name, c.X, c.Z, ClanRules.TerritoryRadius(c, S), c.Population, t.Standing, t.Feud, t.BloodDebt, t.Met, c.Y });
                 var rt = Rt(c);
                 if (rt.EnvoyId != 0 && sapi.World.GetEntityById(rt.EnvoyId) is Entity env)
                     envoys.Add(new object[] { c.Id, rt.EnvoyId, env.Pos.X, env.Pos.Z, rt.EnvoyPhase, rt.EnvoyGlob, rt.EnvoyQty });
