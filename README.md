@@ -148,6 +148,8 @@ Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copi
 `ModConfig/wyrmbond.json` → `Tuning` has groups for dragons, orks, goblins, skeletons, treants and slimes. Each group can turn spawning off or scale spawn chance, max quantity, health or drop quantity. **Every multiplier defaults to 1.0, so nothing changes unless you edit it.**
 
 ## Commands
+
+**Nothing happens with no player online.** The game only spawns creatures near players and only runs a creature's AI while a player is within 128 blocks (its simulation range), so a server with nobody on shows no lairs, minds or warbands. Clan bookkeeping (births, off-screen members) still ticks. To test fast, stand somewhere open and run `/wyrmbond testsite [orks] [dragon]` (admin, testing only): it spawns that many Fantasy Creatures orks 20 blocks east (default 8) and founds a clan from them, plus one wild dragon 40 blocks west that claims a lair. If it says no type matches, run `/wyrmbond scan` and fix the codes in `ModConfig/wyrmbond.json`.
 - `/wyrmbond scan` (admin): lists every Fantasy Creatures entity code loaded and what Wyrmbond added to each. **Run this first on the server.** Our default code globs come from Fantasy Creatures 0.7.2's files. If 0.8.3 renamed anything, fix the globs in the config.
 - `/wyrmbond lairs` (admin), `/wyrmbond bands` (admin), `/wyrmbond minds` (admin)
 - `/wyrmbond dragons`: lists your loaded bonded dragons.

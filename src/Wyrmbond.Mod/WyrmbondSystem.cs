@@ -321,6 +321,13 @@ namespace Wyrmbond.Mod
                     .RequiresPrivilege(Privilege.controlserver)
                     .HandleWith(args => FoundHere(api, args))
                 .EndSubCommand()
+                .BeginSubCommand("testsite")
+                    .WithDescription("Testing only (admin): spawn Fantasy Creatures orks near you and found a clan, plus one wild dragon. Creatures only act while a player is within 128 blocks.")
+                    .RequiresPrivilege(Privilege.controlserver)
+                    .RequiresPlayer()
+                    .WithArgs(parsers.OptionalInt("orks", 8), parsers.OptionalBool("dragon", "true"))
+                    .HandleWith(args => TestSite(api, args))
+                .EndSubCommand()
                 .BeginSubCommand("disband")
                     .WithDescription("Disband an ork clan; its orks go wild again (admin)")
                     .RequiresPrivilege(Privilege.controlserver)
@@ -347,6 +354,61 @@ namespace Wyrmbond.Mod
                     .WithArgs(parsers.Double("up"), parsers.Double("forward"), parsers.OptionalDouble("side", 0))
                     .HandleWith(args => Seat(args))
                 .EndSubCommand();
+        }
+
+        /// <summary>
+        /// Test tool, not gameplay: puts orks and a dragon where an admin is standing, because the game only spawns creatures
+        /// near players and only runs their AI within 128 blocks of one.
+        /// </summary>
+        TextCommandResult TestSite(ICoreServerAPI api, TextCommandCallingArgs args)
+        {
+            var plr = args.Caller.Player.Entity;
+            int orks = Math.Max(0, (int)args[0]);
+            bool dragon = (bool)args[1];
+            var sb = new StringBuilder();
+            EntityProperties Pick(List<string> globs) => api.World.EntityTypes.FirstOrDefault(t => Glob.MatchAny(globs, t.Code.ToString()) && !t.Code.Path.Contains("baby"));
+            Entity SpawnAt(EntityProperties type, double dx, double dz)
+            {
+                int x = (int)(plr.Pos.X + dx), z = (int)(plr.Pos.Z + dz);
+                int y = api.World.BlockAccessor.GetRainMapHeightAt(x, z) + 1;
+                var e = api.World.ClassRegistry.CreateEntity(type);
+                e.Pos.SetPos(x + 0.5, y, z + 0.5);
+                e.Pos.Dimension = plr.Pos.Dimension;
+                e.PositionBeforeFalling.Set(e.Pos.X, e.Pos.Y, e.Pos.Z);
+                api.World.SpawnEntity(e);
+                return e;
+            }
+            if (orks > 0)
+            {
+                var type = Pick(Config.ClanOrkCodes);
+                if (type == null) sb.AppendLine("No entity type matches ClanOrkCodes. Run /wyrmbond scan and fix the codes in ModConfig/wyrmbond.json.");
+                else
+                {
+                    var spawned = new List<Entity>();
+                    for (int i = 0; i < orks; i++)
+                    {
+                        double a = i * 2 * Math.PI / orks;
+                        spawned.Add(SpawnAt(type, 20 + 3 * Math.Cos(a), 3 * Math.Sin(a)));
+                    }
+                    sb.AppendLine($"Spawned {orks} {type.Code} 20 blocks east of you.");
+                    if (Config.EnableOrkClans)
+                    {
+                        var c = Clans.Found(spawned, null);
+                        if (c != null) sb.AppendLine($"They founded {c.Name} (#{c.Id}) at {c.X:0} {c.Y:0} {c.Z:0}. Watch with /wyrmbond clans.");
+                    }
+                }
+            }
+            if (dragon)
+            {
+                var type = Pick(Config.TameableDragonCodes);
+                if (type == null) sb.AppendLine("No entity type matches TameableDragonCodes. Run /wyrmbond scan.");
+                else
+                {
+                    var e = SpawnAt(type, -40, 0);
+                    sb.AppendLine($"Spawned a {type.Code} 40 blocks west of you. It claims a lair if it lands on solid ground (/wyrmbond lairs, /wyrmbond minds).");
+                }
+            }
+            return TextCommandResult.Success(sb.ToString().TrimEnd());
         }
 
         TextCommandResult FoundHere(ICoreServerAPI api, TextCommandCallingArgs args)
