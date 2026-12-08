@@ -147,6 +147,13 @@ Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copi
   - 30 favor: a **wing-oath**. It follows you for 24 in-game hours and fights whoever attacks you, using its own AI.
 - A plain right-click is left to Fantasy Creatures' own dialogue.
 
+### Vendettas (0.5.15)
+If two or more attackers from one side hit a dragon within a minute (one ork clan, the Holy Order, or players) and it survives, it does not forget. Once the fight has been quiet for 20 seconds it follows the nearest attacker for up to 3 minutes, then flies to where that side lives: the clan's camp, the nearest Order land, or the players' nearest land claim (else a bed they set as spawn). There it razes for up to 10 minutes: wood and other burnable blocks get real fire that burns and spreads the vanilla way, other built blocks are broken. It is bounded: one act every 4 seconds (slower under load), at most 60 acts, and it breaks off below 30% health. A vendetta overrides the sparing rules for that side only. Every block it burns or breaks is written to the server audit log.
+
+### Dragons and the Murmur blight (0.5.15)
+- Dragons hate the blight. Every 20 seconds a dragon looks around its lair or nest (48 blocks) and around itself for Murmur blocks, flies over and breathes fire on them. That calls Murmur's own ignite, so the burn wave runs through connected rot and hurts a heart the same way a player's torch does, and a real fire block is placed above.
+- Dragons can be infected like any creature. With a Murmur version that offers the turn and spore hooks, a taken dragon stays a dragon: it stops burning blight, nesting and hunting, attacks anything that isn't Murmur, and breathes spore plasma at the nearest living thing within 24 blocks every 8 seconds. With an older Murmur, a taken dragon dies and rises as a thrall, which is Murmur's default.
+
 ### Spawn, stat and loot tuning
 `ModConfig/wyrmbond.json` → `Tuning` has groups for dragons, orks, goblins, skeletons, treants and slimes. Each group can turn spawning off or scale spawn chance, max quantity, health or drop quantity. **Every multiplier defaults to 1.0, so nothing changes unless you edit it.**
 
@@ -173,6 +180,12 @@ Watched attributes on dragons:
 - `wyrmbondLair` (tree with x, y, z), set while the dragon guards a lair
 - `wyrmbondMind` (tree: name, sex, mate, mateName)
 - `wyrmbondYoung` (tree: born, growDays, mother, father, imprint), present while it is a hatchling
+- `wyrmbondVendetta` (tree: group `order` / `clan:N` / `players`, x, y, z of the home it is going for, phase `follow` / `travel` / `raze`), present during a vendetta
+- `wyrmbondBlighted` and `murmur:turned` (bool), set on a dragon the Murmur has taken
+
+`sapi.ObjectCache["wyrmbond.vendettas"]` is a `List<double[]>` of {x, z, dragonEntityId, phase (1 follow, 2 travel, 3 raze), side (1 Order, 2 clan, 3 players)}, one per running vendetta.
+
+Murmur hooks wyrmbond uses when present: `murmur.ignite` (`Action<BlockPos,string>`, else `MurmurSystem.Ignite` by reflection), `murmur.turnHandlers` (`List<Func<Entity,bool>>`, wyrmbond adds one that answers for dragons) and `murmur.sporeBurst` (`Action<Vec3d,float radius,float infection,long sourceEntityId>`).
 
 ## Known risks to check in game
 - **Leading captive players** uses the game's knockback push, sent to the captive's client. If a server's anti-cheat or another mod fights knockback, the lead won't pull them.

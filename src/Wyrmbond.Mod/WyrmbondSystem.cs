@@ -84,6 +84,7 @@ namespace Wyrmbond.Mod
             Keeper = new WorldKeeper(api, () => Config);
             if (Config.KeepWorldAlive) KeepWorldRunning(api);
             RegisterCommands(api);
+            api.Event.ServerRunPhase(EnumServerRunPhase.RunGame, () => Behaviors.EntityBehaviorDragonMind.HookMurmur(api));
             var channel = api.Network.GetChannel("wyrmbond");
             api.Event.PlayerJoin += plr => channel.SendPacket(new ConfigPacket { Json = Newtonsoft.Json.JsonConvert.SerializeObject(Config) }, plr);
         }

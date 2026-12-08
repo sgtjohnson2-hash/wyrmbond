@@ -15,6 +15,31 @@ namespace Wyrmbond.Core
         public bool SpareOrks = true;
         /// <summary>Dragons leave Holy Order men alone on the Order's land unless the Order hurts them or they hold a grudge.</summary>
         public bool SpareOrderLand = true;
+        /// <summary>Bill's rule: attacked by a group (2+ of one side within a minute) and still alive, a dragon follows them home and razes it.</summary>
+        public bool Vendettas = true;
+        public double VendettaFollowMinutes = 3;
+        public double VendettaTravelMinutes = 8;
+        /// <summary>Longest a dragon spends razing one home.</summary>
+        public double RazeMinutes = 10;
+        /// <summary>Most blocks one vendetta sets alight or breaks (fire may spread further the vanilla way).</summary>
+        public int RazeBlocks = 60;
+        public double RazeSecondsPerAct = 4;
+        public double RazeRadius = 16;
+        /// <summary>Breaks off the vendetta below this share of its health.</summary>
+        public double VendettaFleeHealth = 0.3;
+        // Murmur blight (Bill 12-08): dragons hate it and burn it out around their lair, nest and themselves.
+        public bool BurnBlight = true;
+        public double BlightBurnRadius = 48;
+        public double BlightScanSeconds = 20;
+        public int BlightSamples = 24;
+        public double BlightBreathSeconds = 3;
+        public double BlightGiveUpSeconds = 45;
+        // A dragon the blight takes over stays a dragon (with murmur 0.3.3+ hooks) and breathes spore plasma.
+        public bool BlightedDragons = true;
+        public double SporePlasmaSeconds = 8;
+        public double SporePlasmaRange = 24;
+        public double SporePlasmaRadius = 3;
+        public double SporePlasmaInfection = 0.25;
         /// <summary>A dragon short of food (below FoodPerEgg) hunts game within this range of its lair or nest.</summary>
         public double HuntRange = 96;
         /// <summary>Seconds between looks for prey when none is in range.</summary>

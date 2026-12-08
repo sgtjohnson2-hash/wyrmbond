@@ -23,7 +23,7 @@ namespace Wyrmbond.Mod.Behaviors
     /// Nothing is created from nothing: hoards are items that were lying in the world or given to it, eggs need food the
     /// dragon hunted (or its owner fed it), and young are smaller and weaker, never stronger.
     /// </summary>
-    public class EntityBehaviorDragonMind : EntityBehavior
+    public partial class EntityBehaviorDragonMind : EntityBehavior
     {
         public const string Code = "wyrmbond.mind";
         public const string WatchKey = "wyrmbondMind";
@@ -243,6 +243,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (attacker == null || attacker == entity) return;
             string key = KeyOf(attacker);
             hurtByMs[key] = entity.World.ElapsedMilliseconds;
+            NoteAttacker(attacker);
             DragonRules.Hurt(Mind, key, damage, D.OpinionPerDamage, D);
             // An ork's blow counts against its whole clan: neighbours that pick a fight lose the peace.
             int clanId = attacker.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
@@ -325,6 +326,7 @@ namespace Wyrmbond.Mod.Behaviors
         /// </summary>
         bool LeavesNeighbourBe(Entity target)
         {
+            if (InVendettaWith(target)) return true;
             // Orks: with DragonsSpareOrks every clan's orks (and wild orks) are left alone; otherwise only neighbour clans.
             int clanId = target.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
             bool ork = clanId > 0 || Glob.MatchAny(Cfg.OrkCodes, target.Code.ToString());
@@ -360,6 +362,7 @@ namespace Wyrmbond.Mod.Behaviors
             if (!Cfg.EnableDragonMinds) return true;
             if (IsYoung && Age < D.FightAtAge && TaskTargets.IsAttack(task)) return false;
             if (IsYoung && TaskTargets.IsWander(task) && FollowTarget() != null) return false;
+            if (Blighted) return BlightedMayDo(task);
             if (Bonded) return true; // the mount behavior governs bonded dragons
 
             var target = TaskTargets.Of(task);
@@ -420,9 +423,11 @@ namespace Wyrmbond.Mod.Behaviors
             if (DragonRules.Decay(Mind, entity.World.Calendar.TotalDays, D)) dirty = true;
             if (IsYoung) TickYoung();
             HuntGrudges();
-            HuntForFood();
-            TickNest();
-            Unstick();
+            if (!Blighted) TickVendetta();
+            bool blightBusy = vendettaGroup == null && TickBlight();
+            if (vendettaGroup == null && !blightBusy) HuntForFood();
+            if (!Blighted) TickNest();
+            if (vendettaGroup == null && !blightBusy) Unstick();
             if (speechAccum > 5) { speechAccum = 0; GreetNearby(); }
             if (hoardAccum > D.HoardScanSeconds) { hoardAccum = 0; TickHoard(); }
             else if (hoardTargetId != 0) TickHoard();
