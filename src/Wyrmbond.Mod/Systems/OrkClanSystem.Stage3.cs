@@ -273,15 +273,26 @@ namespace Wyrmbond.Mod.Systems
             var rt = Rt(clan);
             var t = rt.Forge.FirstOrDefault(x => x.Id == m.TargetEntityId);
             if (t == null || t.Done || t.Failed) { StorePack(m, clan, dt, finishWhenEmpty: true); return; }
-            bool? r = t.Kind switch
+            bool? r;
+            try
             {
-                "gather" => Gather(m, clan, t, dt),
-                "craft" => Craft(m, clan, t, dt),
-                "firepit" => BuildFirepit(m, clan, t, dt),
-                "collect" => Collect(m, clan, t, dt),
-                "fetch" => Fetch(m, clan, t.Glob, t.Qty),
-                _ => false,
-            };
+                r = t.Kind switch
+                {
+                    "gather" => Gather(m, clan, t, dt),
+                    "craft" => Craft(m, clan, t, dt),
+                    "firepit" => BuildFirepit(m, clan, t, dt),
+                    "collect" => Collect(m, clan, t, dt),
+                    "fetch" => Fetch(m, clan, t.Glob, t.Qty),
+                    _ => false,
+                };
+            }
+            catch (Exception ex)
+            {
+                // A bug in one step fails that step (logged once per 5 min), instead of throwing every tick.
+                Fail(clan, t, $"error on {Label(t)}: {ex.GetType().Name}: {ex.Message}");
+                sapi.Logger.Debug("[wyrmbond] forge step error: {0}", ex);
+                r = false;
+            }
             if (r == null) return;
             if (r == false) { t.Failed = true; t.Worker = 0; rt.LastForgePlanMs = NowMs - 20000; m.Finish(); return; }
             t.Done = true;
@@ -488,7 +499,11 @@ namespace Wyrmbond.Mod.Systems
             foreach (var s in OrkPack.Of(e).Slots)
             {
                 if (s.Empty || s.Itemstack.Collectible.Tool == null) continue;
-                float sp = s.Itemstack.Collectible.GetMiningSpeed(s.Itemstack, null, b, null);
+                // The tool's listed speed for this material (GetMiningSpeed needs a player and a block selection; with
+                // none it threw a NullReferenceException every tick in 0.5.10).
+                float sp = 1;
+                var speeds = s.Itemstack.Collectible.MiningSpeed;
+                if (speeds != null && speeds.TryGetValue(b.BlockMaterial, out var v)) sp = v;
                 if (sp > speed) { speed = sp; best = s; }
                 if (s.Itemstack.Collectible.Tool == EnumTool.Pickaxe) tier = Math.Max(tier, s.Itemstack.Collectible.ToolTier);
             }
