@@ -152,7 +152,8 @@ If two or more attackers from one side hit a dragon within a minute (one ork cla
 
 ### Dragons and the Murmur blight (0.5.15)
 - Dragons hate the blight. Every 20 seconds a dragon looks around its lair or nest (48 blocks) and around itself for Murmur blocks, flies over and breathes fire on them. That calls Murmur's own ignite, so the burn wave runs through connected rot and hurts a heart the same way a player's torch does, and a real fire block is placed above.
-- Dragons can be infected like any creature. With a Murmur version that offers the turn and spore hooks, a taken dragon stays a dragon: it stops burning blight, nesting and hunting, attacks anything that isn't Murmur, and breathes spore plasma at the nearest living thing within 24 blocks every 8 seconds. With an older Murmur, a taken dragon dies and rises as a thrall, which is Murmur's default.
+- A healthy dragon sets a blighted dragon within 12 blocks on fire.
+- Infection is Murmur's. With Murmur 0.4.0 or later, dragons catch the blight at 0.35 times the normal rate. A dragon that is fully taken keeps its body, loses its bond, and spits Murmur's spore plasma. Wyrmbond's mind then stands down: no burning, speech, taming, bargaining, mating, eggs, nest or vendettas, and it may attack anything that isn't Murmur. With an older Murmur, a taken dragon dies and rises as a thrall.
 
 ### Spawn, stat and loot tuning
 `ModConfig/wyrmbond.json` → `Tuning` has groups for dragons, orks, goblins, skeletons, treants and slimes. Each group can turn spawning off or scale spawn chance, max quantity, health or drop quantity. **Every multiplier defaults to 1.0, so nothing changes unless you edit it.**
@@ -181,11 +182,11 @@ Watched attributes on dragons:
 - `wyrmbondMind` (tree: name, sex, mate, mateName)
 - `wyrmbondYoung` (tree: born, growDays, mother, father, imprint), present while it is a hatchling
 - `wyrmbondVendetta` (tree: group `order` / `clan:N` / `players`, x, y, z of the home it is going for, phase `follow` / `travel` / `raze`), present during a vendetta
-- `wyrmbondBlighted` and `murmur:turned` (bool), set on a dragon the Murmur has taken
+- Blighted dragons carry Murmur's own `murmur:blighted` (bool)
 
 `sapi.ObjectCache["wyrmbond.vendettas"]` is a `List<double[]>` of {x, z, dragonEntityId, phase (1 follow, 2 travel, 3 raze), side (1 Order, 2 clan, 3 players)}, one per running vendetta.
 
-Murmur hooks wyrmbond uses when present: `murmur.ignite` (`Action<BlockPos,string>`, else `MurmurSystem.Ignite` by reflection), `murmur.turnHandlers` (`List<Func<Entity,bool>>`, wyrmbond adds one that answers for dragons) and `murmur.sporeBurst` (`Action<Vec3d,float radius,float infection,long sourceEntityId>`).
+Murmur hooks wyrmbond uses when present: `murmur.findRot` (`Func<Vec3d,int,BlockPos>`), `murmur.ignite` (`Action<BlockPos,string>`, else `MurmurSystem.Ignite` by reflection) and `murmur.isBlighted` (`Func<Entity,bool>`).
 
 ## Known risks to check in game
 - **Leading captive players** uses the game's knockback push, sent to the captive's client. If a server's anti-cheat or another mod fights knockback, the lead won't pull them.

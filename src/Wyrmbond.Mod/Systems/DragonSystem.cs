@@ -164,7 +164,7 @@ namespace Wyrmbond.Mod.Systems
             EntityBehaviorDragonMind best = null; double bestD = D.ListenRange;
             foreach (var m in Loaded)
             {
-                if (m.entity.Pos.Dimension != pos.Dimension) continue;
+                if (m.entity.Pos.Dimension != pos.Dimension || m.Blighted) continue;
                 double d = m.entity.Pos.DistanceTo(pos);
                 if (d <= bestD) { bestD = d; best = m; }
             }
@@ -182,7 +182,7 @@ namespace Wyrmbond.Mod.Systems
             if (gov != null && gov.Factor < 0.25) return; // mating can wait for a quieter moment
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double now = sapi.World.Calendar.TotalDays;
-            var all = Loaded.ToList();
+            var all = Loaded.Where(m => !m.Blighted).ToList();
 
             foreach (var f in all.Where(m => m.Sex == "f" && m.Mind.MateId == 0 && !m.IsYoung))
             {

@@ -14,28 +14,32 @@ namespace Wyrmbond.Mod.Behaviors
     /// Bill's rule (12-08): dragons hate the Murmur blight and burn it out from around them. They can also be taken by it
     /// and become a blighted dragon that breathes spore plasma.
     ///
-    /// Burning: every BlightScanSeconds a healthy dragon looks at BlightSamples random columns around its lair (or nest) and
-    /// around itself, out to BlightBurnRadius. When it sees Murmur blocks (domain "murmur") it flies over and breathes on
-    /// them: Murmur's own Ignite is called, so the burn wave runs through the connected rot and hurts a heart exactly as a
-    /// player's torch would, and a real vanilla fire block is placed above when there is air. One breath per
-    /// BlightBreathSeconds, scaled by the load governor. It gives up on a spot it can't reach after BlightGiveUpSeconds.
+    /// Burning (ours): every BlightScanSeconds a healthy dragon looks for rot around its lair (or nest), out to
+    /// BlightBurnRadius, and around itself. It asks Murmur's "murmur.findRot" (Murmur 0.4.0+), else samples BlightSamples
+    /// random columns. It flies over and breathes fire: Murmur's "murmur.ignite" (else MurmurSystem.Ignite by reflection)
+    /// runs the burn wave through the connected rot and hurts a heart as a player's torch would, and a real vanilla fire
+    /// block goes above it. One breath per BlightBreathSeconds, scaled by the load governor; it gives up on a spot it can't
+    /// reach after BlightGiveUpSeconds. A healthy dragon also sets a blighted dragon within 12 blocks on fire.
     ///
-    /// Infection is Murmur's: a dragon fills up like any creature. When Murmur would turn it, it asks the handlers in
-    /// ObjectCache "murmur.turnHandlers"; wyrmbond answers for dragons, so the dragon is not replaced by a thrall but stays
-    /// itself, marked WatchedAttributes "murmur:turned" = true and "wyrmbondBlighted" = true. A blighted dragon stops
-    /// burning blight, nesting and hunting for food, attacks anything that isn't Murmur, and every SporePlasmaSeconds
-    /// breathes spore plasma at the nearest living non-Murmur creature or player within SporePlasmaRange through
-    /// ObjectCache "murmur.sporeBurst" (Murmur owns the effect: particles, infection, rot). Without those Murmur hooks a
-    /// taken dragon dies and rises as a thrall, Murmur's default.
+    /// Infection, turning and spore plasma are Murmur's (0.4.0+): a taken dragon keeps its body, gets "murmur:blighted",
+    /// loses its bond, and Murmur fires the plasma. Our mind then stands down: no burning, speech, taming, bargaining,
+    /// mating, eggs, nest or vendettas, and it may attack anything that isn't Murmur.
     /// </summary>
     public partial class EntityBehaviorDragonMind
     {
-        public const string BlightedKey = "wyrmbondBlighted";
-        public bool Blighted => entity.WatchedAttributes.GetBool(BlightedKey);
+        public bool Blighted => IsBlightedDragon(entity);
+
+        public static bool IsBlightedDragon(Entity e)
+        {
+            if (e == null) return false;
+            if (e.WatchedAttributes.GetBool("murmur:blighted") || e.WatchedAttributes.GetBool("murmur:turned")) return true;
+            var api = e.Api as ICoreServerAPI;
+            return api != null && api.ObjectCache.TryGetValue("murmur.isBlighted", out var o) && o is System.Func<Entity, bool> f && f(e);
+        }
 
         BlockPos blightTarget;
-        double blightTargetSince, nextBlightScanMs, nextBreathMs, nextPlasmaMs;
-        static bool warnedNoPlasma;
+        double blightTargetSince, nextBlightScanMs, nextBreathMs;
+        bool wasBlighted;
 
         // ---------- the hooks into Murmur ----------
         static MethodInfo murmurIgnite;
@@ -43,7 +47,7 @@ namespace Wyrmbond.Mod.Behaviors
 
         bool IgniteBlight(BlockPos pos)
         {
-            if (sapi.ObjectCache.TryGetValue("murmur.ignite", out var o) && o is Action<BlockPos, string> ignite) { ignite(pos, null); return true; }
+            if (sapi.ObjectCache.TryGetValue("murmur.ignite", out var o) && o is Action<BlockPos, string> ignite) { ignite(pos, Name); return true; }
             // Murmur 0.3.2 and older: MurmurSystem.Ignite(BlockPos, string) is public and documented as safe to call.
             if (murmurSystem == null)
             {
@@ -51,31 +55,26 @@ namespace Wyrmbond.Mod.Behaviors
                 murmurIgnite = murmurSystem?.GetType().GetMethod("Ignite", new[] { typeof(BlockPos), typeof(string) });
             }
             if (murmurIgnite == null) return false;
-            murmurIgnite.Invoke(murmurSystem, new object[] { pos, null });
+            murmurIgnite.Invoke(murmurSystem, new object[] { pos, Name });
             return true;
         }
 
         static bool IsBlight(Block b) => b != null && b.Id != 0 && b.Code?.Domain == "murmur";
 
-        static bool IsMurmur(Entity e) => e.Code?.Domain == "murmur" || e.WatchedAttributes.GetBool("murmur:turned");
+        static bool IsMurmur(Entity e) => e.Code?.Domain == "murmur" || IsBlightedDragon(e);
 
-        /// <summary>Called by Murmur (through wyrmbond's turn handler) when the blight takes this dragon.</summary>
-        public void BecomeBlighted()
+        void OnBlighted()
         {
-            if (Blighted) return;
-            entity.WatchedAttributes.SetBool(BlightedKey, true);
-            entity.WatchedAttributes.SetBool("murmur:turned", true);
             if (vendettaGroup != null) EndVendetta("the blight took it");
             blightTarget = null;
             entity.GetBehavior<EntityBehaviorDirected>()?.Clear();
-            sapi.Logger.Notification("[wyrmbond] {0} has been taken by the Murmur and breathes spore plasma now", Name);
-            dirty = true;
+            sapi.Logger.Notification("[wyrmbond] {0} has been taken by the Murmur", Name);
         }
 
         /// <summary>Slow tick. True while the dragon is busy with the blight (so it doesn't wander off to hunt).</summary>
         bool TickBlight()
         {
-            if (Blighted) { TickSporePlasma(); return true; }
+            if (Blighted) { if (!wasBlighted) { wasBlighted = true; OnBlighted(); } return false; }
             if (!D.BurnBlight || Bonded || IsYoung && Age < D.FightAtAge) return false;
             double now = entity.World.ElapsedMilliseconds;
             double factor = Math.Max(0.2, WyrmbondSystem.Instance?.Governor?.Factor ?? 1);
@@ -89,6 +88,7 @@ namespace Wyrmbond.Mod.Behaviors
             }
             if (blightTarget == null)
             {
+                if (now >= nextBreathMs) BurnBlightedDragons(now, factor);
                 if (now < nextBlightScanMs) return false;
                 nextBlightScanMs = now + D.BlightScanSeconds * 1000 / factor;
                 blightTarget = FindBlight();
@@ -120,6 +120,15 @@ namespace Wyrmbond.Mod.Behaviors
             var home = lair != null ? new Vec3d(lair.GetDouble("x"), lair.GetDouble("y"), lair.GetDouble("z")) : Nest;
             var centers = new List<(Vec3d c, double r)> { (entity.Pos.XYZ, Math.Min(24, D.BlightBurnRadius)) };
             if (home != null) centers.Add((home, D.BlightBurnRadius));
+            if (sapi.ObjectCache.TryGetValue("murmur.findRot", out var o) && o is System.Func<Vec3d, int, BlockPos> findRot)
+            {
+                foreach (var (c, r) in centers)
+                {
+                    var p = findRot(c, (int)r);
+                    if (p != null) return p;
+                }
+                return null;
+            }
             int dim = entity.Pos.Dimension;
             for (int i = 0; i < D.BlightSamples; i++)
             {
@@ -157,49 +166,21 @@ namespace Wyrmbond.Mod.Behaviors
         }
 
         // ---------- blighted ----------
-        void TickSporePlasma()
+        /// <summary>A healthy dragon sets a blighted dragon close by on fire (vanilla entity burning).</summary>
+        void BurnBlightedDragons(double now, double factor)
         {
-            if (!D.BlightedDragons) return;
-            double now = entity.World.ElapsedMilliseconds;
-            if (now < nextPlasmaMs) return;
-            if (!(sapi.ObjectCache.TryGetValue("murmur.sporeBurst", out var o) && o is Action<Vec3d, float, float, long> burst))
-            {
-                if (!warnedNoPlasma) { warnedNoPlasma = true; sapi.Logger.Warning("[wyrmbond] Murmur has no murmur.sporeBurst hook: blighted dragons can't breathe spore plasma"); }
-                return;
-            }
-            double range = D.SporePlasmaRange;
             var me = entity.Pos.XYZ;
-            var target = sapi.World.GetEntitiesAround(me, (float)range, (float)range, e =>
-                    e != entity && e.Alive && e is EntityAgent && !IsMurmur(e) &&
-                    e.GetBehavior<EntityBehaviorHealth>() != null &&
-                    !(e is EntityPlayer p && p.Player?.WorldData?.CurrentGameMode is EnumGameMode.Creative or EnumGameMode.Spectator))
-                .OrderBy(e => e.Pos.SquareDistanceTo(me)).FirstOrDefault();
-            if (target == null) return;
-            double factor = Math.Max(0.2, WyrmbondSystem.Instance?.Governor?.Factor ?? 1);
-            nextPlasmaMs = now + D.SporePlasmaSeconds * 1000 / factor;
-            entity.GetBehavior<EntityBehaviorDirected>()?.MoveTo(target.Pos.XYZ.AddCopy(0, 4, 0), 0.05f, 8, 4, vetoAttack: false, reason: "spore plasma", pathfind: false);
-            burst(target.Pos.XYZ, (float)D.SporePlasmaRadius, (float)D.SporePlasmaInfection, entity.EntityId);
-            sapi.Logger.Notification("[wyrmbond] blighted {0} spat spore plasma at {1}", Name, target.Code);
+            var foe = sapi.World.GetEntitiesAround(me, 12, 12, e => e != entity && e.Alive && !e.IsOnFire && IsBlightedDragon(e)).FirstOrDefault();
+            if (foe == null) return;
+            nextBreathMs = now + D.BlightBreathSeconds * 1000 / factor;
+            foe.Ignite();
+            sapi.Logger.Notification("[wyrmbond] {0} breathed fire on a blighted dragon ({1})", Name, foe.EntityId);
         }
 
         bool BlightedMayDo(IAiTask task)
         {
             var target = TaskTargets.Of(task);
             return target == null || !IsMurmur(target);
-        }
-
-        /// <summary>Registers wyrmbond's answer for dragons with Murmur's turn handlers, when Murmur offers them.</summary>
-        public static void HookMurmur(ICoreServerAPI api)
-        {
-            if (!(api.ObjectCache.TryGetValue("murmur.turnHandlers", out var o) && o is List<System.Func<Entity, bool>> handlers)) return;
-            handlers.Add(e =>
-            {
-                var mind = e.GetBehavior<EntityBehaviorDragonMind>();
-                if (mind == null || !D.BlightedDragons) return false;
-                mind.BecomeBlighted();
-                return true;
-            });
-            api.Logger.Notification("[wyrmbond] Murmur turn handler registered: blighted dragons stay dragons");
         }
     }
 }

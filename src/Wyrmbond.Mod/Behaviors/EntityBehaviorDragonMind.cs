@@ -306,7 +306,7 @@ namespace Wyrmbond.Mod.Behaviors
         public override void OnInteract(EntityAgent byEntity, ItemSlot itemslot, Vec3d hitPosition, EnumInteractMode mode, ref EnumHandling handled)
         {
             // Tribute to dragons that don't bargain (the hostile ones). Bargaining dragons route tribute here themselves.
-            if (sapi == null || mode != EnumInteractMode.Interact || !entity.Alive || !Cfg.EnableDragonMinds) return;
+            if (sapi == null || mode != EnumInteractMode.Interact || !entity.Alive || !Cfg.EnableDragonMinds || Blighted) return;
             if (entity.HasBehavior<EntityBehaviorDragonBargain>()) return;
             if (byEntity is not EntityPlayer eplr || eplr.Player is not IServerPlayer player || itemslot.Itemstack == null) return;
             int value = BargainRules.ValueOf(itemslot.Itemstack.Collectible.Code.ToString(), Cfg.Bargain);
@@ -422,13 +422,13 @@ namespace Wyrmbond.Mod.Behaviors
 
             if (DragonRules.Decay(Mind, entity.World.Calendar.TotalDays, D)) dirty = true;
             if (IsYoung) TickYoung();
-            HuntGrudges();
+            if (!Blighted) HuntGrudges();
             if (!Blighted) TickVendetta();
             bool blightBusy = vendettaGroup == null && TickBlight();
-            if (vendettaGroup == null && !blightBusy) HuntForFood();
+            if (vendettaGroup == null && !blightBusy && !Blighted) HuntForFood();
             if (!Blighted) TickNest();
             if (vendettaGroup == null && !blightBusy) Unstick();
-            if (speechAccum > 5) { speechAccum = 0; GreetNearby(); }
+            if (speechAccum > 5) { speechAccum = 0; if (!Blighted) GreetNearby(); }
             if (hoardAccum > D.HoardScanSeconds) { hoardAccum = 0; TickHoard(); }
             else if (hoardTargetId != 0) TickHoard();
             if (dirty) Save();
@@ -687,7 +687,7 @@ namespace Wyrmbond.Mod.Behaviors
         // ---------------- speech ----------------
         public bool SayTo(IServerPlayer player, string topic, Attitude att, bool force = false)
         {
-            if (player == null || !Cfg.EnableDragonMinds) return false;
+            if (player == null || !Cfg.EnableDragonMinds || Blighted) return false;
             long now = entity.World.ElapsedMilliseconds;
             if (!force && lastSpokeMs.TryGetValue(player.PlayerUID, out var last) && now - last < D.SpeechCooldownSeconds * 1000) return false;
             string line = DragonVoice.Line(topic, att, entity.World.Rand, Name, player.PlayerName, this);
