@@ -53,7 +53,7 @@ namespace Wyrmbond.Mod.Systems
             public string Glob;
             public int Qty;
             public long[] Fire;
-            public double StartedMs, TargetSince;
+            public double StartedMs, TargetSince, TargetDist;
             public long TargetKey;
         }
 
@@ -525,14 +525,16 @@ namespace Wyrmbond.Mod.Systems
             var ba = sapi.World.BlockAccessor;
             var b = ba.GetBlock(pos);
             if (b.Id == 0 || b.IsLiquid()) return true;
-            if (t.TargetSince == 0 || t.TargetKey != pos.Key()) { t.TargetKey = pos.Key(); t.TargetSince = NowMs; }
+            if (t.TargetSince == 0 || t.TargetKey != pos.Key()) { t.TargetKey = pos.Key(); t.TargetSince = NowMs; t.TargetDist = Math.Sqrt(pos.DistanceSqTo(m.entity.Pos.X, m.entity.Pos.Y, m.entity.Pos.Z)); }
             if (!Reach(m, Center(pos), 2.4, Cfg.WorkSpeed))
             {
-                if (NowMs - t.TargetSince > 40000)
+                // 40 s plus 1.5 s a block of the walk: a smith sent 56 m off was given up on mid-walk before 0.5.16.
+                double allow = 40000 + t.TargetDist * 1500;
+                if (NowMs - t.TargetSince > allow)
                 {
                     var wc = Get(m.WorkClanId);
                     Rt(wc).ForgeSkip[pos.Key()] = NowMs; t.TargetSince = 0;
-                    Fail(wc, t, $"couldn't reach {b.Code.Path} at {pos.X} {pos.Y} {pos.Z} in 40 s (stood {Math.Sqrt(pos.DistanceSqTo(m.entity.Pos.X, m.entity.Pos.Y, m.entity.Pos.Z)):0} m off)");
+                    Fail(wc, t, $"couldn't reach {b.Code.Path} at {pos.X} {pos.Y} {pos.Z} in {allow / 1000:0} s (stood {Math.Sqrt(pos.DistanceSqTo(m.entity.Pos.X, m.entity.Pos.Y, m.entity.Pos.Z)):0} m off)");
                     return false;
                 }
                 return null;

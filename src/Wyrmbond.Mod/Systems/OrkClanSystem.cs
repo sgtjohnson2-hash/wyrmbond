@@ -786,10 +786,21 @@ namespace Wyrmbond.Mod.Systems
             if (dx * dx + dz * dz <= reach * reach && Math.Abs(dy) <= 3) return true;
             var dir = e.GetBehavior<EntityBehaviorDirected>();
             if (dir == null) return false;
-            if (dir.Failed) { dir.Clear(); JobFailed(m); m.Finish(); return false; }
-            if (!dir.Active) dir.MoveTo(target, speed, (float)Math.Max(1, reach - 0.5), 45, vetoAttack: false, reason: m.Job.ToString().ToLowerInvariant(), pathfind: pathfind);
+            long now = sapi.World.ElapsedMilliseconds;
+            bool straight = straightUntil.TryGetValue(e.EntityId, out var until) && now < until;
+            if (dir.Failed)
+            {
+                dir.Clear();
+                // The pathfinder gives up on long or broken ground (0.5.13 test: smiths stood 56 m from loose stones for good).
+                // Before dropping the job, walk straight at it for 30 s the way an animal would: over steps, around nothing.
+                if (pathfind && !straight) { straightUntil[e.EntityId] = now + 30000; straight = true; }
+                else { straightUntil.Remove(e.EntityId); JobFailed(m); m.Finish(); return false; }
+            }
+            if (!dir.Active) dir.MoveTo(target, speed, (float)Math.Max(1, reach - 0.5), straight ? 30 : 45, vetoAttack: false, reason: m.Job.ToString().ToLowerInvariant(), pathfind: pathfind && !straight);
             return false;
         }
+
+        readonly Dictionary<long, long> straightUntil = new();
 
         static Vec3d Center(BlockPos p) => new Vec3d(p.X + 0.5, p.Y, p.Z + 0.5);
 
