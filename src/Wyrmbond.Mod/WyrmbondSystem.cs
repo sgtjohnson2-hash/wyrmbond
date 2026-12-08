@@ -455,11 +455,43 @@ namespace Wyrmbond.Mod
                 if (type == null) sb.AppendLine("No entity type matches TameableDragonCodes. Run /wyrmbond scan.");
                 else
                 {
-                    SpawnAt(type, -200, 0);
-                    sb.AppendLine($"Spawned a {type.Code} 200 blocks west. It claims a lair if it lands on solid ground (/wyrmbond lairs, /wyrmbond minds).");
+                    // 200 blocks out, in the direction farthest from the Holy Order's lands; its chunks are loaded first so
+                    // it lands on the real surface (an unloaded column reads as height 0 and it spawned at bedrock).
+                    var (ddx, ddz) = AwayFromOthers(api, at, 200);
+                    var spot = new Vec3d(at.X + ddx, 0, at.Z + ddz);
+                    Keeper.LoadThen(spot, 1, () =>
+                    {
+                        int x = (int)spot.X, z = (int)spot.Z;
+                        int y = OrkClanSystem.SolidGroundY(api.World.BlockAccessor, x, z, dim);
+                        if (y <= 2) { api.Logger.Warning("[wyrmbond] testsite: no ground found for the dragon at {0} {1}", x, z); return; }
+                        var e = api.World.ClassRegistry.CreateEntity(type);
+                        e.Pos.SetPos(x + 0.5, y + 1, z + 0.5);
+                        e.Pos.Dimension = dim;
+                        e.PositionBeforeFalling.Set(e.Pos.X, e.Pos.Y, e.Pos.Z);
+                        api.World.SpawnEntity(e);
+                        api.Logger.Notification("[wyrmbond] testsite: {0} spawned at {1} {2} {3}", type.Code, x, y + 1, z);
+                    });
+                    sb.AppendLine($"A {type.Code} will spawn 200 blocks away at {spot.X:0} {spot.Z:0} once its chunks load (see the log). It claims a lair on solid ground (/wyrmbond lairs, /wyrmbond minds).");
                 }
             }
             return sb.ToString().TrimEnd();
+        }
+
+        /// <summary>Of 8 directions, the one whose point at this distance is farthest from any Holy Order land and other clans.</summary>
+        (double dx, double dz) AwayFromOthers(ICoreServerAPI api, Vec3d at, double dist)
+        {
+            var others = new List<(double x, double z)>();
+            if (api.ObjectCache.TryGetValue("holyorder.territories", out var t) && t is List<double[]> lands)
+                foreach (var l in lands) others.Add((l[0], l[1]));
+            foreach (var c in Clans.Clans) others.Add((c.X, c.Z));
+            (double, double) best = (dist, 0); double bestD = -1;
+            for (int i = 0; i < 8; i++)
+            {
+                double a = i * Math.PI / 4, dx = Math.Cos(a) * dist, dz = Math.Sin(a) * dist;
+                double nearest = others.Count == 0 ? 0 : others.Min(o => (o.x - at.X - dx) * (o.x - at.X - dx) + (o.z - at.Z - dz) * (o.z - at.Z - dz));
+                if (nearest > bestD) { bestD = nearest; best = (dx, dz); }
+            }
+            return best;
         }
 
         TextCommandResult FoundHere(ICoreServerAPI api, TextCommandCallingArgs args)

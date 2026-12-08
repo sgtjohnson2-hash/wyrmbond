@@ -61,7 +61,7 @@ namespace Wyrmbond.Mod.Systems
             public List<ForgeTask> Forge = new();
             public double LastForgePlanMs = -1e9;
             public int NextTaskId;
-            public string ForgeNote;
+            public string ForgeNote, ForgeWhy;
         }
 
         // ======================= planning =======================
@@ -69,6 +69,9 @@ namespace Wyrmbond.Mod.Systems
         {
             if (!Cfg.EnableForges || clan.Population < S.ForgeAtPopulation || Book.Count == 0) return;
             rt.Forge.RemoveAll(t => t.Done || (t.Failed && (t.Worker == 0 || !IsWorkingOn(t))));
+            // A smith pulled off its step (called home, sent raiding, timed out, died, unloaded) frees the step for another.
+            foreach (var t in rt.Forge)
+                if (t.Worker != 0 && !t.Done && !t.Failed && !IsWorkingOn(t)) { t.Worker = 0; }
 
             // Fires that have burned out wait to be opened.
             double now = NowDays;
@@ -88,7 +91,14 @@ namespace Wyrmbond.Mod.Systems
             var adults = members.Select(e => e.GetBehavior<EntityBehaviorClansman>()).Where(b => b != null && !b.IsYoung(NowDays, S.GrowUpDays)).ToList();
             int want = Math.Max(1, (int)Math.Round(adults.Count * S.SmithShare));
             int working = adults.Count(b => b.Job == ClanJob.Forge);
-            foreach (var m in adults.Where(b => !b.Busy && b.Carried == null))
+            var idle = adults.Where(b => !b.Busy && b.Carried == null).ToList();
+            var next = NextTask(rt);
+            rt.ForgeWhy = next == null
+                ? (rt.Forge.Any(t => t.Worker != 0) ? null : rt.Forge.Count > 0 ? "next step waits on an earlier one" : null)
+                : working >= want ? $"next step ({Label(next)}) waits: {working} of {want} smiths already busy"
+                : idle.Count == 0 ? $"next step ({Label(next)}) waits: no idle adult ({adults.Count} adults all at other work)"
+                : null;
+            foreach (var m in idle)
             {
                 if (working >= want) break;
                 var task = NextTask(rt);
@@ -99,6 +109,13 @@ namespace Wyrmbond.Mod.Systems
                 working++;
             }
         }
+
+        static string Label(ForgeTask t) => t.Kind switch
+        {
+            "gather" => "gather " + t.Glob?.Replace("game:", ""),
+            "craft" => (t.Step as CraftStep)?.Recipe.Method + " " + (t.Step as CraftStep)?.Recipe.OutputKey.Replace("game:", ""),
+            _ => t.Kind,
+        };
 
         bool IsWorkingOn(ForgeTask t)
         {
@@ -1184,8 +1201,15 @@ namespace Wyrmbond.Mod.Systems
             if (!Cfg.EnableForges || c.Population < S.ForgeAtPopulation) return "";
             var rt = Rt(c);
             int open = rt.Forge.Count(t => !t.Done && !t.Failed);
+            var active = rt.Forge.Where(t => t.Worker != 0 && !t.Done && !t.Failed).Select(t =>
+            {
+                var w = sapi.World.GetEntityById(t.Worker);
+                return $"{w?.GetName() ?? "#" + t.Worker} on {Label(t)} (phase {t.Phase})";
+            }).ToList();
             return $" | forge: {ForgeRules.Firepits(c.Population, S)} firepits planned, {open} steps queued, {c.Fires.Count} fires burning, {c.ItemsMade} items made, pick tier {c.PickTier}" +
-                (rt.ForgeNote != null ? $", {rt.ForgeNote}" : "");
+                (rt.ForgeNote != null ? $", {rt.ForgeNote}" : "") +
+                (active.Count > 0 ? "; smiths: " + string.Join(", ", active) : "") +
+                (rt.ForgeWhy != null ? "; " + rt.ForgeWhy : "");
         }
     }
 }
