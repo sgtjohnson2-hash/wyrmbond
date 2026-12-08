@@ -154,7 +154,7 @@ namespace Wyrmbond.Mod
         {
             "game:deer-*", "game:pig-*", "game:sheep-*", "game:goat-*", "game:moose-*", "game:aurochs-*", "game:bighorn*",
             "game:caribou-*", "game:bison-*", "game:wolf-*", "game:bear-*", "game:hyena-*", "game:boar-*", "game:hare-*",
-            "fantasycreatures:ork-*", "fantasycreatures:*goblin-*",
+            "fantasycreatures:*goblin-*",
         };
         /// <summary>Seconds a stranger has, after a hostile dragon warns them, to back off or pay before it attacks.</summary>
         public double DragonWarningSeconds = 20;

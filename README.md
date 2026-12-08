@@ -122,7 +122,8 @@ At 6 members a clan starts a forge yard 20 blocks west of its totem. It plans wh
 
 ### Dragon minds, mates, eggs and young — `EnableDragonMinds`, `EnableDragonBreeding`, both on by default
 - **Hunting (0.5.9)**: a dragon short of food (below the 120 an egg needs) hunts game within 96 blocks of its lair or nest every so often (`HuntRange`, `DragonPreyCodes`): it flies at the nearest prey and its own attack AI does the killing. Food still comes only from its kills.
-- **Neighbours (0.5.7)**: a dragon leaves alone the orks of a clan camped within 160 blocks of its nest or lair (`NeighbourClanRange`), as big predators leave an armed neighbour be. The peace breaks for 30 s whenever any ork of that clan hurts it, and for good once the dragon holds a grudge against the clan.
+- **Who dragons leave alone (0.5.14)**: orks of any clan, and wild orks (`SpareOrks`), and Holy Order men on the Order's own land (`SpareOrderLand`). Either breaks for 30 s whenever one of them hurts the dragon, and for good once the dragon holds a grudge against that clan or the Order. Players are handled by the warning and opinion rules above. Food is capped at what one clutch needs (120).
+- **Neighbours (0.5.7)**: with `SpareOrks` off, only clans within 160 blocks of the lair are spared (`NeighbourClanRange`).
 Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copied from Fantasy Creatures).
 - **Name and sex.** Each dragon gets an old-tongue name (some get an epithet, like "the Old") and is male or female. Look at it to see them.
 - **It remembers people.** Each dragon keeps an opinion of every person and creature that matters to it, from -100 to 100. Hurting it lowers that opinion. Hurting its mate lowers it too, and hurting its young lowers it a lot. Tribute raises it. Opinions fade back toward neutral by 1 point per in-game day, so grudges last for months.

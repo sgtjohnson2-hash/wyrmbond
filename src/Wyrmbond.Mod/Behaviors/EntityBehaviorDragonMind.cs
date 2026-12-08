@@ -251,6 +251,11 @@ namespace Wyrmbond.Mod.Behaviors
                 hurtByMs["clan:" + clanId] = entity.World.ElapsedMilliseconds;
                 DragonRules.Hurt(Mind, "clan:" + clanId, damage, D.OpinionPerDamage, D);
             }
+            if (attacker.Code.Domain == "holyorder")
+            {
+                hurtByMs["order"] = entity.World.ElapsedMilliseconds;
+                DragonRules.Hurt(Mind, "order", damage, D.OpinionPerDamage, D);
+            }
             dirty = true;
             WyrmbondSystem.Instance?.Dragons?.KinHurt(this, attacker, damage);
         }
@@ -292,7 +297,8 @@ namespace Wyrmbond.Mod.Behaviors
         public void AddFood(double amount)
         {
             if (amount <= 0) return;
-            Mind.Food += amount;
+            // A full dragon holds what one clutch needs; the rest of a big kill is wasted.
+            Mind.Food = Math.Min(D.FoodPerEgg, Mind.Food + amount);
             dirty = true;
         }
 
@@ -319,16 +325,31 @@ namespace Wyrmbond.Mod.Behaviors
         /// </summary>
         bool LeavesNeighbourBe(Entity target)
         {
+            // Orks: with DragonsSpareOrks every clan's orks (and wild orks) are left alone; otherwise only neighbour clans.
             int clanId = target.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
-            if (clanId <= 0 || D.NeighbourClanRange <= 0) return true;
-            var clan = WyrmbondSystem.Instance?.Clans?.Get(clanId);
-            if (clan == null) return true;
-            var home = Nest ?? entity.Pos.XYZ;
-            double dx = clan.X - home.X, dz = clan.Z - home.Z;
-            if (dx * dx + dz * dz > D.NeighbourClanRange * D.NeighbourClanRange) return true;
-            string key = "clan:" + clanId;
-            if (HurtRecently(key) || HurtRecently(KeyOf(target))) return true;
-            return Mind.Opinions.TryGetValue(key, out var op) && op <= D.GrudgeAt;
+            bool ork = clanId > 0 || Glob.MatchAny(Cfg.OrkCodes, target.Code.ToString());
+            if (ork)
+            {
+                string ck = clanId > 0 ? "clan:" + clanId : null;
+                if (HurtRecently(KeyOf(target)) || (ck != null && HurtRecently(ck))) return true;
+                if (ck != null && Mind.Opinions.TryGetValue(ck, out var op) && op <= D.GrudgeAt) return true;
+                if (D.SpareOrks) return false;
+                if (clanId <= 0 || D.NeighbourClanRange <= 0) return true;
+                var clan = WyrmbondSystem.Instance?.Clans?.Get(clanId);
+                if (clan == null) return true;
+                var home = Nest ?? entity.Pos.XYZ;
+                double dx = clan.X - home.X, dz = clan.Z - home.Z;
+                return dx * dx + dz * dz > D.NeighbourClanRange * D.NeighbourClanRange;
+            }
+            // People of the Holy Order on their own land: a settlement that size is left alone unless it picks a fight.
+            if (D.SpareOrderLand && target is not EntityPlayer && target.Code.Domain == "holyorder")
+            {
+                if (HurtRecently(KeyOf(target)) || HurtRecently("order")) return true;
+                if (Mind.Opinions.TryGetValue("order", out var op) && op <= D.GrudgeAt) return true;
+                var clans = WyrmbondSystem.Instance?.Clans;
+                if (clans != null && clans.InOrderLand(target.Pos.X, target.Pos.Z, target.Pos.Dimension)) return false;
+            }
+            return true;
         }
 
         bool HurtRecently(string key, double seconds = 30) =>

@@ -10,6 +10,11 @@ namespace Wyrmbond.Core
         /// <summary>Ork clans camped within this many blocks of a dragon's nest or lair are neighbours: their orks aren't prey
         /// unless the clan hurts the dragon. 0 = dragons treat every ork as prey.</summary>
         public double NeighbourClanRange = 160;
+        /// <summary>Dragons leave orks alone (any clan, wild ones too) unless orks hurt them or they hold a grudge. Off = only
+        /// neighbour clans within NeighbourClanRange are spared and other orks are prey.</summary>
+        public bool SpareOrks = true;
+        /// <summary>Dragons leave Holy Order men alone on the Order's land unless the Order hurts them or they hold a grudge.</summary>
+        public bool SpareOrderLand = true;
         /// <summary>A dragon short of food (below FoodPerEgg) hunts game within this range of its lair or nest.</summary>
         public double HuntRange = 96;
         /// <summary>Seconds between looks for prey when none is in range.</summary>
