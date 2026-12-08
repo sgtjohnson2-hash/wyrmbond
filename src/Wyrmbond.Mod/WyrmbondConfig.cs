@@ -134,7 +134,7 @@ namespace Wyrmbond.Mod
         /// <summary>Chunk columns (radius) kept loaded around every clansman and lair dragon. Camps also hold their mine and forge yard.</summary>
         public int KeepLoadedRadius = 1;
         /// <summary>Real seconds a column we no longer need stays loaded before it's let go.</summary>
-        public double KeepLoadedIdleSeconds = 300;
+        public double KeepLoadedIdleSeconds = 120;
         /// <summary>Creatures within this many blocks of a clansman or lair dragon are kept simulated too (prey, enemies).</summary>
         public int WakeRadius = 32;
 

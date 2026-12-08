@@ -142,9 +142,11 @@ namespace Wyrmbond.Mod.Systems
                     var e = sapi.World.GetEntityById(l.EntityId);
                     if (e != null && e.Alive) anchors.Add(e);
                 }
+            int tracked = anchors.Count;
             foreach (var e in sapi.World.LoadedEntities.Values)
                 if (e.Alive && e.WatchedAttributes.HasAttribute("wyrmbondMind") && (e.WatchedAttributes.HasAttribute("wyrmbondLair") || e.WatchedAttributes.HasAttribute("wyrmbondYoung")))
                     anchors.Add(e);
+            anchors = anchors.GroupBy(a => a.EntityId).Select(g => g.First()).ToList();
 
             // Wake them and what's around them (prey, enemies, captives), every second, slower under load.
             if (now - lastWake >= 1 / Math.Max(0.2, factor))
@@ -174,7 +176,7 @@ namespace Wyrmbond.Mod.Systems
                 foreach (var kv in lastSeen) KeepLoaded(new Vec3d(kv.Value[0], kv.Value[1], kv.Value[2]), c.KeepLoadedRadius);
             }
             if (now - lastRelease >= 30) { lastRelease = now; Release(now); }
-            Status = $"on: {anchors.Count} of {wanted.Count} clansmen and lair dragons loaded, {awake.Count} creatures awake, {forced.Count} chunk columns held";
+            Status = $"on: {anchors.Count(a => wanted.Contains(a.EntityId))} of {wanted.Count} clansmen and lair dragons loaded, {awake.Count} creatures awake, {forced.Count} chunk columns held";
             Gov?.Spent(sw.Elapsed.TotalMilliseconds);
         }
 

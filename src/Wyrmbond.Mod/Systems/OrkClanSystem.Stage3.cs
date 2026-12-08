@@ -146,6 +146,7 @@ namespace Wyrmbond.Mod.Systems
             int Have(string glob) => have.Where(kv => Glob.Match(glob, kv.Key)).Sum(kv => kv.Value);
 
             UpdatePickTier(clan, members);
+            rt.ForgeNote = null;
 
             // Firepits first: each one is dry grass and firewood laid stage by stage.
             int pits = ForgeRules.Spots(ForgeStation.Firepit, clan.Population, S);
@@ -155,20 +156,32 @@ namespace Wyrmbond.Mod.Systems
                 if (spot == null) continue;
                 var b = sapi.World.BlockAccessor.GetBlock(spot);
                 if (b is BlockFirepit fp && fp.Stage >= 5 || sapi.World.BlockAccessor.GetBlockEntity(spot) is BlockEntityFirepit) continue;
-                if (PlanInto(rt, "game:firewood", 4, have) && PlanInto(rt, "game:drygrass", 1, have))
+                // Plan both before queueing either, so a half plan doesn't sit in the queue.
+                var probe = new ClanRuntime();
+                if (PlanInto(probe, "game:firewood", 4, have) && PlanInto(probe, "game:drygrass", 1, have))
+                {
+                    PlanInto(rt, "game:firewood", 4, have);
+                    PlanInto(rt, "game:drygrass", 1, have);
                     Enqueue(rt, new ForgeTask { Kind = "firepit", Station = spot });
-                return;
+                    rt.ForgeNote = "building a firepit";
+                    return;
+                }
+                // Can't lay a firepit yet (firewood needs an axe): make tools first.
+                rt.ForgeNote = "can't lay a firepit yet (no firewood or dry grass plan)";
+                break;
             }
 
             var metals = Book.FirepitOres.Where(kv => kv.Value.Any(o => Have(o) > 0)).Select(kv => kv.Key).ToList();
             if (Have("game:ore-*iron*") > 0 || Have("game:nugget-*iron*") > 0) metals.Add("iron");
             var goals = ForgeRules.Goals(clan.Population, Have, metals, S);
+            string blocked = rt.ForgeNote;
             foreach (var (key, wantCount) in goals.Take(4))
             {
                 string goal = key == "game:ingot-iron" ? "game:ironbloom" : key;
                 if (PlanInto(rt, goal, 1, have)) { rt.ForgeNote = $"making {goal.Replace("game:", "")} (want {wantCount}, have {Have(key)})"; return; }
             }
-            rt.ForgeNote = goals.Count == 0 ? "has all it wants" : "can't make " + string.Join(", ", goals.Take(4).Select(g => g.Key.Replace("game:", ""))) + " yet";
+            rt.ForgeNote = (goals.Count == 0 ? "has all it wants" : "can't make " + string.Join(", ", goals.Take(4).Select(g => g.Key.Replace("game:", ""))) + " yet") +
+                (blocked != null && blocked.StartsWith("can't lay") ? "; " + blocked : "");
         }
 
         bool PlanInto(ClanRuntime rt, string key, int qty, Dictionary<string, int> have)
