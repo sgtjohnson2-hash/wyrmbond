@@ -61,6 +61,7 @@ namespace Wyrmbond.Mod.Systems
             sapi.Event.SaveGameLoaded += Load;
             sapi.Event.GameWorldSave += Save;
             sapi.Event.OnEntityDeath += OnEntityDeath;
+            sapi.Event.OnEntityDespawn += OnEntityDespawn;
             sapi.Event.RegisterGameTickListener(Tick, (int)(cfg().ClanTickSeconds * 1000), 900);
         }
 
@@ -143,8 +144,11 @@ namespace Wyrmbond.Mod.Systems
         {
             if (S.BodiedCapPerClan > 0 && clan.Bodied.Count >= S.BodiedCapPerClan) return false;
             if (S.BodiedCapGlobal > 0 && BodiedGlobal >= S.BodiedCapGlobal) return false;
+            if (!CampLoaded(clan)) return false;
+            // A world kept alive without players: the camp's own few always have bodies; more need headroom.
+            if (Cfg.KeepWorldAlive) return clan.Bodied.Count < S.MinBodiesPerClan || Factor >= 0.6;
             if (Factor < 0.6) return false;
-            return CampLoaded(clan) && PlayerNear(clan.X, clan.Y, clan.Z, S.LodDistance);
+            return PlayerNear(clan.X, clan.Y, clan.Z, S.LodDistance);
         }
 
         bool PlayerNear(double x, double y, double z, double range)
@@ -164,23 +168,30 @@ namespace Wyrmbond.Mod.Systems
         /// <summary>Level of detail: under load, orks no player can see go back into the camp as off-screen members.</summary>
         void FoldFarBodies()
         {
-            if (Factor >= 0.4 || NowMs - lastFoldMs < 5000) return;
+            // With the world kept alive, only real overload folds bodies, and each clan keeps its first few.
+            double below = Cfg.KeepWorldAlive ? 0.15 : 0.4;
+            if (Factor >= below || NowMs - lastFoldMs < 5000) return;
             lastFoldMs = NowMs;
-            int budget = Math.Max(4, (int)((0.4 - Factor) * 60));
+            int budget = Math.Max(4, (int)((below - Factor) * 60));
+            int folded = 0;
             foreach (var clan in Clans)
             {
-                foreach (var e in LoadedMembers(clan))
+                var loaded = LoadedMembers(clan);
+                int keep = Cfg.KeepWorldAlive ? S.MinBodiesPerClan : 0;
+                foreach (var e in loaded)
                 {
-                    if (budget <= 0) return;
+                    if (budget <= 0) break;
+                    if (clan.Bodied.Count <= keep) break;
                     var m = e.GetBehavior<EntityBehaviorClansman>();
                     if (m == null || m.Job == ClanJob.Raid || m.Carried != null || TaskTargets.InCombat(e)) continue;
                     if (PlayerNear(e.Pos.X, e.Pos.Y, e.Pos.Z, S.LodDistance)) continue;
                     clan.Bodied.Remove(e.EntityId);
                     clan.OffScreen++;
                     sapi.World.DespawnEntity(e, new EntityDespawnData { Reason = EnumDespawnReason.Removed });
-                    budget--;
+                    budget--; folded++;
                 }
             }
+            if (folded > 0) sapi.Logger.Notification("[wyrmbond] Load headroom {0:0.00}: folded {1} far-off orks into their camps as off-screen members.", Factor, folded);
         }
 
         void ClanTick(ClanState clan)
@@ -942,6 +953,23 @@ namespace Wyrmbond.Mod.Systems
                 else sapi.World.SpawnItemEntity(st, carcass.Pos.XYZ);
             }
             m.Carried = food;
+        }
+
+        /// <summary>
+        /// A clansman leaving the world: unloading with its chunk is fine (it comes back with it). Anything else that removes
+        /// it without a death (another mod, a despawn timer) turns it into an off-screen member, so the clan neither loses it
+        /// nor keeps a dead id, and the reason goes to the log.
+        /// </summary>
+        void OnEntityDespawn(Entity e, EntityDespawnData d)
+        {
+            int id = e.WatchedAttributes.GetInt(EntityBehaviorClansman.ClanKey);
+            if (id == 0) return;
+            var reason = d?.Reason ?? EnumDespawnReason.Removed;
+            if (reason is EnumDespawnReason.Unload or EnumDespawnReason.Death) return;
+            var c = Get(id);
+            if (c == null || !c.Bodied.Remove(e.EntityId)) return;
+            c.OffScreen++;
+            sapi.Logger.Notification("[wyrmbond] {0} of {1} left the world ({2}) at {3:0} {4:0} {5:0}; kept as an off-screen member.", e.GetName(), c.Name, reason, e.Pos.X, e.Pos.Y, e.Pos.Z);
         }
 
         // ======================= deaths =======================

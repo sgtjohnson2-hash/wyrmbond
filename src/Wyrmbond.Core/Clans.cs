@@ -33,6 +33,8 @@ namespace Wyrmbond.Core
         public int BodiedCapGlobal = 0;
         /// <summary>Orks farther than this from every player are first to fold off-screen under load.</summary>
         public double LodDistance = 128;
+        /// <summary>With KeepWorldAlive, each clan keeps at least this many orks bodied (in the world) whatever the load.</summary>
+        public int MinBodiesPerClan = 8;
 
         // Territory
         public double TerritoryBase = 32;

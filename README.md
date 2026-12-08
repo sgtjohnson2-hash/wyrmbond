@@ -153,6 +153,7 @@ Every Fantasy Creatures dragon gets a mind of its own (our code; nothing is copi
 - It keeps chunk columns loaded around every clan camp (wide enough to take in the mine and the forge yard), every bodied clansman and every dragon lair. It lets a column go once none of ours has needed it for 5 real minutes (`KeepLoadedIdleSeconds`), unless a player is near. Held columns are saved and loaded again after a restart.
 - It keeps clansmen, their captives, lair dragons, dragons with eggs or young, and every creature within 32 blocks of them (`WakeRadius`) simulated. It does this with the same two Harmony patches the Holy Order uses, reached by reflection.
 - It switches the server's `PassTimeWhenEmpty` on in memory, so time runs with nobody online.
+- Each clan keeps at least 8 orks in the world (`MinBodiesPerClan`) whatever the load. More come out of the camp while there's headroom, and only real overload (headroom under 0.15) folds the rest back in. Before 0.5.3, orks were folded whenever headroom fell under 0.4 and only came back out near a player, so an empty server's clan vanished into its camp for good.
 - The refresh slows down under load, through the shared governor. `/wyrmbond clans` shows how many creatures are awake and how many columns are held.
 - What it can't do: the game still only *spawns* wild creatures near players. So a world that has never had a player near Fantasy Creatures orks has no clans to keep alive. Clans that were founded while someone was around keep going, and so do their births.
 

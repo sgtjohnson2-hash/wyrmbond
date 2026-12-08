@@ -41,6 +41,12 @@ namespace Wyrmbond.Mod.Systems
             sapi.Event.OnEntitySpawn += OnEntityAppears;
             sapi.Event.OnEntityLoaded += OnEntityAppears;
             sapi.Event.OnEntityDeath += OnEntityDeath;
+            sapi.Event.OnEntityDespawn += (e, d) =>
+            {
+                if (d?.Reason is EnumDespawnReason.Unload or EnumDespawnReason.Death) return;
+                var l = Lairs.FirstOrDefault(x => x.EntityId == e.EntityId);
+                if (l != null) sapi.Logger.Warning("[wyrmbond] Lair dragon {0} ({1}) left the world ({2}) at {3:0} {4:0} {5:0}; its lair stays until it dies.", e.Code, e.EntityId, d?.Reason, e.Pos.X, e.Pos.Y, e.Pos.Z);
+            };
             sapi.Event.RegisterGameTickListener(Tick, 2000, 500);
         }
 

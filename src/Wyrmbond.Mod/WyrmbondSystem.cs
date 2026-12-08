@@ -329,7 +329,12 @@ namespace Wyrmbond.Mod
                     .WithDescription("List dragon lairs (admin)")
                     .RequiresPrivilege(Privilege.controlserver)
                     .HandleWith(_ => TextCommandResult.Success(Lairs.Lairs.Count == 0 ? "No lairs." :
-                        string.Join("\n", Lairs.Lairs.Select(l => $"{l.DragonCode} #{l.EntityId} at {l.X:0} {l.Y:0} {l.Z:0}"))))
+                        string.Join("\n", Lairs.Lairs.Select(l =>
+                        {
+                            var e = api.World.GetEntityById(l.EntityId);
+                            string state = e == null ? "dragon not loaded" : $"dragon {(e.Alive ? "alive" : "dead")}, {e.State}, at {e.Pos.X:0} {e.Pos.Y:0} {e.Pos.Z:0}, mind {(e.GetBehavior<EntityBehaviorDragonMind>() != null ? "yes" : "no")}, behaviors: {string.Join(" ", e.SidedProperties?.Behaviors?.Select(b => b.PropertyName()) ?? Array.Empty<string>())}";
+                            return $"{l.DragonCode} #{l.EntityId}, lair at {l.X:0} {l.Y:0} {l.Z:0}: {state}";
+                        }))))
                 .EndSubCommand()
                 .BeginSubCommand("bands")
                     .WithDescription("Show tracked orks/goblins and current warbands (admin)")
