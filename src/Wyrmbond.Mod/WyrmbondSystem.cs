@@ -403,17 +403,30 @@ namespace Wyrmbond.Mod
             int dim = plr?.Pos.Dimension ?? 0;
             if (plr != null && ax == int.MinValue) return TextCommandResult.Success(SpawnTestSite(api, at, dim, orks, dragon));
             // From the console (or for a far spot): load the chunks first, spawn once they're in, and keep them loaded.
-            Keeper.LoadThen(at, 2, () =>
-            {
-                string msg = SpawnTestSite(api, at, dim, orks, dragon);
-                api.Logger.Notification("[wyrmbond] testsite at {0:0} {1:0}: {2}", at.X, at.Z, msg.Replace("\n", " "));
-            });
+            Keeper.LoadThen(at, 2, () => SpawnTestSiteWhenGround(api, at, dim, orks, dragon, 0));
             return TextCommandResult.Success($"Loading the chunks around {at.X:0} {at.Z:0} (absolute block coordinates); the result goes to the server log. With no player online they stay alive only if KeepWorldAlive is on ({Keeper.Status}).");
         }
 
         /// <summary>
         /// Test tool, not gameplay: puts orks and a dragon at a spot, because the game only spawns creatures near players.
         /// </summary>
+        /// <summary>
+        /// 0.5.23: "loaded" can come before the column's height map is filled on a busy server (testkit08174: orks put at y=1 and
+        /// the clan founded there). Wait for real ground under the ork spot, up to a minute, before spawning anything.
+        /// </summary>
+        void SpawnTestSiteWhenGround(ICoreServerAPI api, Vec3d at, int dim, int orks, bool dragon, int tries)
+        {
+            int gx = (int)(at.X + 20), gz = (int)at.Z;
+            if (OrkClanSystem.SolidGroundY(api.World.BlockAccessor, gx, gz, dim) <= 2)
+            {
+                if (tries >= 30) { api.Logger.Warning("[wyrmbond] testsite at {0:0} {1:0}: no ground after 60 s (column not generated?); nothing spawned", at.X, at.Z); return; }
+                api.Event.RegisterCallback(_ => SpawnTestSiteWhenGround(api, at, dim, orks, dragon, tries + 1), 2000);
+                return;
+            }
+            string msg = SpawnTestSite(api, at, dim, orks, dragon);
+            api.Logger.Notification("[wyrmbond] testsite at {0:0} {1:0}: {2}", at.X, at.Z, msg.Replace("\n", " "));
+        }
+
         string SpawnTestSite(ICoreServerAPI api, Vec3d at, int dim, int orks, bool dragon)
         {
             var sb = new StringBuilder();
@@ -502,6 +515,7 @@ namespace Wyrmbond.Mod
             var orks = api.World.GetEntitiesAround(plr.Pos.XYZ, 32, 16, e => e.Alive && !OrkClanSystem.IsClansman(e) && Glob.MatchAny(Config.ClanOrkCodes, e.Code.ToString())).ToList();
             if (orks.Count == 0) return TextCommandResult.Error("No wild orks within 32 blocks.");
             var c = Clans.Found(orks, null);
+            if (c == null) return TextCommandResult.Error("No ground under the orks (chunk not loaded?); no clan founded.");
             return TextCommandResult.Success($"{c.Name} (#{c.Id}) founded by {orks.Count} orks at {c.X:0} {c.Y:0} {c.Z:0}.");
         }
 
