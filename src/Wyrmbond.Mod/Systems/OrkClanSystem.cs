@@ -264,7 +264,13 @@ namespace Wyrmbond.Mod.Systems
             var center = at ?? lead.Pos.XYZ;
             var camp = FindRuin(center.AsBlockPos, S.RuinSearchRadius) ?? center.AsBlockPos;
             int y = SolidGroundY(sapi.World.BlockAccessor, camp.X, camp.Z, camp.dimension);
-            if (y > 0) camp.Y = y + 1;
+            if (y > 2) camp.Y = y + 1;
+            // 0.5.23: no ground read (column not loaded yet) and the founders themselves at the world's floor: no clan here.
+            if (camp.Y <= 2)
+            {
+                sapi.Logger.Warning("[wyrmbond] Ork clan not founded at {0} {1} {2}: no ground under the founders (chunk not loaded yet?)", camp.X, camp.Y, camp.Z);
+                return null;
+            }
 
             var clan = new ClanState
             {
